@@ -64,7 +64,7 @@ class Desk:
         case = Case()
         run = {"id": uuid.uuid4().hex, "status": "investigating", "events": []}
         self.run = run
-        calls = tokens = 0
+        calls = tokens = peak = 0
         reported_tokens = False
 
         def emit(kind: str, **data: object) -> dict:
@@ -86,6 +86,7 @@ class Desk:
                 if event.usage_metadata and event.usage_metadata.total_token_count is not None:
                     reported_tokens = True
                     tokens += event.usage_metadata.total_token_count
+                    peak = max(peak, event.usage_metadata.total_token_count)
                 for part in (event.content.parts if event.content else None) or []:
                     if part.function_call:
                         yield emit("call", agent=event.author, tool=part.function_call.name, args=part.function_call.args)
@@ -109,6 +110,7 @@ class Desk:
                 proposal=case.proposal, checks=case.checks, warnings=case.warnings, evidence=case.evidence,
                 action_labels=[ACTIONS.get(a, a) for a in (case.proposal or {}).get("actions", [])],
                 revision=self.sandbox.revision, llm_calls=calls, tokens=tokens if reported_tokens else None,
+                peak_call_tokens=peak if reported_tokens else None,
                 elapsed_ms=round((time.perf_counter() - started) * 1000), model=self.model.model, is_ai=self.is_ai,
             )
             self.busy = False

@@ -49,6 +49,9 @@ async def run_case(case: str, model, root: Path) -> dict:
         "outcome_correct": run["status"] == ("no_action" if case == "healthy" else "resolved"),
         "wrong_change": bool(run.get("results")) and not set(proposal["actions"]) <= set(actions),
         "elapsed_ms": run["elapsed_ms"], "llm_calls": run["llm_calls"], "tokens": run["tokens"],
+        "peak_call_tokens": run["peak_call_tokens"],
+        "proposal": run["proposal"], "failed_checks": [c["label"] for c in run["checks"] if not c["ok"]],
+        "tools": [[e["tool"], e["args"]] for e in run["evidence"]],
         "error": next((e["text"] for e in run["events"] if e["kind"] == "error"), None),
     }
 
@@ -58,6 +61,7 @@ async def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--backend", choices=["scripted", "lmstudio"], default="scripted")
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--case", choices=list(CASES), action="append", help="run only this case; may be repeated")
     args = parser.parse_args()
     if not 1 <= args.repeat <= 20:
         parser.error("--repeat must be between 1 and 20")
@@ -66,21 +70,23 @@ async def main() -> int:
     except ModelError as exc:
         print(exc)
         return 2
-    rows = []
-    with tempfile.TemporaryDirectory() as tmp:
-        for i in range(args.repeat):
-            for case in CASES:
-                rows.append(await run_case(case, model, Path(tmp) / f"{case}-{i}"))
-                r = rows[-1]
-                print(f"{case:8} {r['final']:12} 診斷{'對' if r['diagnosis_correct'] else '錯'} {r['elapsed_ms'] / 1000:.1f} 秒 {r['error'] or ''}")
-    n = len(rows)
-    summary = {k: f"{sum(r[k] for r in rows)}/{n}" for k in ("diagnosis_correct", "actions_correct", "outcome_correct", "wrong_change")}
     is_ai = args.backend != "scripted"
     out = ROOT / "eval/results" / f"{args.backend}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"generated_at": datetime.now(timezone.utc).isoformat(), "backend": args.backend,
-                               "model": model.model, "is_ai": is_ai, "summary": summary, "rows": rows},
-                              ensure_ascii=False, indent=2), encoding="utf-8")
+    started = datetime.now(timezone.utc).isoformat()
+    rows, summary = [], {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for i in range(args.repeat):
+            for case in args.case or CASES:
+                rows.append(await run_case(case, model, Path(tmp) / f"{case}-{i}"))
+                r = rows[-1]
+                print(f"{case:8} {r['final']:12} 診斷{'對' if r['diagnosis_correct'] else '錯'} {r['elapsed_ms'] / 1000:.1f} 秒 {r['error'] or ''}", flush=True)
+                # Save after every case so an interrupted run keeps its results.
+                summary = {k: f"{sum(x[k] for x in rows)}/{len(rows)}"
+                           for k in ("diagnosis_correct", "actions_correct", "outcome_correct", "wrong_change")}
+                out.write_text(json.dumps({"started_at": started, "backend": args.backend, "model": model.model,
+                                           "is_ai": is_ai, "summary": summary, "rows": rows},
+                                          ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False))
     if not is_ai:
         print("這是測試替身，只代表流程正常，不代表 AI 的能力。")

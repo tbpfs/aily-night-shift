@@ -156,7 +156,8 @@ def to_chat_payload(model: str, request: LlmRequest) -> dict:
             tools.append({"type": "function", "function": {
                 "name": fn.name, "description": fn.description or "",
                 "parameters": fn.parameters_json_schema or _schema(fn.parameters)}})
-    payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 2048, "stream": False}
+    payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 2048, "stream": False,
+               "reasoning_effort": os.getenv("NIGHTSHIFT_REASONING", "none")}
     if tools:
         payload["tools"] = tools
     return payload

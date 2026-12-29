@@ -47,7 +47,7 @@ function renderSite() {
 }
 
 function addLog(e) {
-  let text = e.text;
+  let text = e.text?.replaceAll("`", "");
   if (e.kind === "call") text = (TOOLS[e.tool] || (() => e.tool))(e.args || {});
   else if (e.kind === "result") {
     if (!e.data || !(e.data.error || e.data.status === "rejected")) return;
@@ -66,7 +66,7 @@ function renderCase() {
   box.replaceChildren(el("h2", TITLES[run.status] || run.status));
   const p = run.proposal;
   if (p) {
-    box.append(el("h3", "原因"), el("p", p.diagnosis));
+    box.append(el("h3", "原因"), el("p", p.diagnosis.replaceAll("`", "")));
     if (p.actions.length) box.append(el("h3", run.results ? "已執行" : "核准後會做"), list("ol", run.results || run.action_labels));
     run.warnings.forEach((w) => box.append(el("p", w, "bad")));
   }
