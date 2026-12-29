@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>艾莉的 AI 夜班</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>艾莉的 AI 夜班</h1>
+    <p id="backend" class="backend"></p>
+  </header>
+  <main>
+    <section class="shop" aria-labelledby="shop-title">
+      <div class="section-head">
+        <h2 id="shop-title">楓葉雜貨店</h2>
+        <div class="tabs" role="group" aria-label="切換頁面">
+          <button type="button" data-page="" aria-pressed="true">首頁</button>
+          <button type="button" data-page="admin" aria-pressed="false">後台</button>
+        </div>
+      </div>
+      <iframe id="site" title="沙盒網站畫面" src="/sandbox/" width="640" height="320"></iframe>
+      <table>
+        <caption class="sr-only">網站檢查結果</caption>
+        <thead><tr><th>項目</th><th>狀態</th></tr></thead>
+        <tbody id="checks"></tbody>
+      </table>
+      <form id="break-form">
+        <label for="fault">選一種故障</label>
+        <div class="row">
+          <select id="fault"></select>
+          <button type="submit">弄壞它</button>
+        </div>
+        <p id="fault-hint" class="hint"></p>
+      </form>
+      <button type="button" id="reset" class="link">還原網站</button>
+    </section>
+    <section class="shift" aria-labelledby="shift-title">
+      <div class="section-head">
+        <h2 id="shift-title">值班紀錄</h2>
+        <button type="button" id="investigate" class="primary">請艾莉調查</button>
+      </div>
+      <p id="message" class="message" role="status"></p>
+      <ol id="log"></ol>
+      <article id="case" hidden></article>
+    </section>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>
