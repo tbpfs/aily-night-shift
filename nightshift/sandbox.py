@@ -11,6 +11,7 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 SAFE_PREFIXES = ["tmp/", "releases/"]
 STATIC_CACHE = "public, max-age=86400"
@@ -120,8 +121,32 @@ FAULTS = {
             "02:50 INFO  origin traffic back to normal"), "scale"),
         Fault("unknown_date", "擴充題：營業時間檔案有錯", "首頁打不開（500）", ("home_down",), (
             "02:55 ERROR / returned 500: invalid date in the opening hours file",), "scale"),
+        # Based on incidents that really happened on the owner's websites. Written before any model saw them.
+        Fault("real_lifecycle", "真實故障：自動刪檔規則清掉了登入設定", "店長後台打不開（503）", ("lifecycle",), level="real"),
+        Fault("real_cdn", "真實故障：CDN 沒有快取到任何檔案", "每次開頁都重新下載檔案", ("cdn",), level="real"),
+        Fault("real_split_media", "真實故障：圖片分開上傳，漏了一張", "首頁主圖消失（404）", ("split_media",), level="real"),
+        Fault("real_package", "真實故障：打包時排除了樣式檔", "頁面沒有樣式（404）", ("package",), level="real"),
+        Fault("real_svg", "真實故障：圖片檔多了一個符號", "圖片網址正常（200），畫面卻是破圖", ("bad_svg",), level="real"),
+        Fault("real_encoding", "真實故障：資料庫路徑被重複編碼", "首頁打不開（500）", ("home_down",), (
+            "02:50 INFO  release r43 finished",
+            "02:52 ERROR / returned 500: database path not found: databases/%28default%29"), "real"),
+        Fault("real_token", "真實故障：登入權杖 12 小時就過期", "店長後台打不開（503）", ("admin_down", "normal_cleanup"), (
+            "02:20 INFO  manager mei@example.com signed in from 203.0.113.7",
+            "03:02 ERROR /admin returned 503: access token expired after 12 hours"), "real"),
+        Fault("real_quota", "真實故障：短暫限流後自己恢復", "網站正常，但紀錄裡有舊的錯誤", (), (
+            "01:20 ERROR /admin returned 503: storage API answered 403 rateLimitExceeded",
+            "01:21 INFO  quota window reset, retry succeeded",
+            "01:22 INFO  /admin returned 200"), "real"),
     )
 }
+
+
+def _is_xml(text: str) -> bool:
+    try:
+        ElementTree.fromstring(text)
+    except ElementTree.ParseError:
+        return False
+    return True
 
 
 class Sandbox:
@@ -204,6 +229,34 @@ class Sandbox:
         self._log("02:40 INFO  storage settings updated by deploy-bot")
         self.run_cleanup()
         self._log("03:02 ERROR /admin returned 503: auth config could not be loaded")
+
+    # Real incidents from the owner's websites. Names, addresses, and IDs are removed.
+    def _break_lifecycle(self) -> None:
+        self._write("config/cleanup.json", json.dumps({"delete_after_days": 1, "matches_prefix": []}))
+        self._log("02:40 INFO  lifecycle rule for the private bucket saved: delete after 1 day")
+        self.run_cleanup()
+        self._log("03:02 ERROR /admin returned 503: credentials file missing, failing closed")
+
+    def _break_cdn(self) -> None:
+        self._write("config/cache.json", json.dumps({"html": "no-cache", "static": "no-store"}))
+        self._log("02:50 INFO  release r43 finished")
+        self._log("02:58 WARN  CDN reports DYNAMIC for css and images, every request reaches the origin")
+
+    def _break_split_media(self) -> None:
+        (self.root / "media/hero.svg").unlink()
+        self._log("02:50 INFO  release r43 finished, media files are uploaded by hand")
+        self._log("02:52 WARN  404 /media/hero.svg")
+
+    def _break_package(self) -> None:
+        (self.root / "static/site.css").unlink()
+        self._log("02:50 INFO  release r43 finished, package filter excluded folder static")
+        self._log("02:52 WARN  404 /static/site.css")
+
+    def _break_bad_svg(self) -> None:
+        for folder in ("media", "media_source"):
+            self._write(f"{folder}/hero.svg", HERO.replace("楓葉雜貨店</text>", "楓葉 & 雜貨店</text>"))
+        self._log("02:50 INFO  release r43 finished, 1 image replaced")
+        self._log("02:53 WARN  /media/hero.svg returned 200 but browsers cannot draw it: unescaped & in the file")
 
     def _lose_media(self, name: str) -> None:
         (self.root / "media" / name).unlink()
@@ -296,6 +349,8 @@ class Sandbox:
                 problem = f"HTTP {res.status}"
             elif static and "max-age" not in res.cache_control:
                 problem = f"cache-control is {res.cache_control}"
+            elif path.endswith(".svg") and not _is_xml(res.body):
+                problem = "file is not valid SVG"
             rows.append({"path": path, "status": res.status, "cache_control": res.cache_control, "problem": problem})
         return rows
 

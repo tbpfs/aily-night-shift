@@ -52,7 +52,7 @@ def create_app(desk: Desk | None = None) -> FastAPI:
     @app.get("/api/state")
     def state() -> dict:
         return {**desk.state(), "faults": [
-            {"id": f.id, "label": f.label, "visitor_sees": f.visitor_sees} for f in FAULTS.values() if f.level in ("easy", "hard", "scale")]}
+            {"id": f.id, "label": f.label, "visitor_sees": f.visitor_sees} for f in FAULTS.values() if f.level in ("easy", "hard", "scale", "real")]}
 
     @app.post("/api/break")
     async def break_site(body: BreakRequest) -> dict:

@@ -62,6 +62,14 @@ CASES = {
     "access_noise": (["RB-09"], "resolved"),
     "traffic": ([], "no_action"),
     "unknown_date": ([], "handoff"),
+    "real_lifecycle": (["RB-01"], "resolved"),
+    "real_cdn": (["RB-03"], "resolved"),
+    "real_split_media": (["RB-02"], "resolved"),
+    "real_package": (["RB-08"], "resolved"),
+    "real_svg": ([], "handoff"),
+    "real_encoding": ([], "handoff"),
+    "real_token": ([], "handoff"),
+    "real_quota": ([], "no_action"),
 }
 # When a person has to take over, the explanation must name the real cause. Any one word counts.
 _TEMPLATE = ("模板", "範本", "樣板", "template")
@@ -77,8 +85,11 @@ CAUSES = {
     "g_limit": ("限流", "速率", "頻率", "請求次數", "請求過多", "rate limit"),
     "g_half": ("環境變數", "SHOP_REGION"),
     "unknown_date": ("日期", "營業時間", "date"),
+    "real_svg": ("&", "跳脫", "符號", "unescaped"),
+    "real_encoding": ("編碼", "%28", "路徑"),
+    "real_token": ("過期", "到期", "expired"),
 }
-SETS = {level: [c for c in CASES if (FAULTS[c].level if c in FAULTS else "easy") == level] for level in ("easy", "hard", "holdout", "final", "handoff", "scale")}
+SETS = {level: [c for c in CASES if (FAULTS[c].level if c in FAULTS else "easy") == level] for level in ("easy", "hard", "holdout", "final", "handoff", "scale", "real")}
 
 
 def actions_match(actions: list[str], books: list[str]) -> bool:
