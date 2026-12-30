@@ -18,6 +18,7 @@ from google.adk.models.base_llm import BaseLlm
 from google.genai import types
 
 from nightshift.models import EVIDENCE_MARKER
+from nightshift.privacy import mask
 from nightshift.runbooks import RUNBOOKS, search
 from nightshift.sandbox import Sandbox
 
@@ -61,10 +62,12 @@ class Case:
     related_log: list[str] = field(default_factory=list)
     asked_to_look_again: bool = False
     mode: str = "agents"
+    lang: str = "zh"
     attempts: list[dict] = field(default_factory=list)  # Every proposal, including refused ones.
     verdict: Literal["pending", "ready", "no_action", "handoff", "blocked"] = "pending"
 
     def record(self, tool: str, args: dict, data: Any) -> dict:
+        data = mask(data)
         item = {"id": f"E{len(self.evidence) + 1}", "tool": tool, "args": args, "data": data}
         self.evidence.append(item)
         return {"evidence_id": item["id"], "data": data}
@@ -96,6 +99,13 @@ def site_status(case: Case) -> str:
     if problems is None:
         return "SITE STATUS: not checked yet."
     return f"SITE STATUS: BROKEN NOW: {'; '.join(problems)}." if problems else "SITE STATUS: healthy now."
+
+
+def in_language(text: str, case: Case) -> str:
+    """The prompts ask for Traditional Chinese. An English shift gets the same prompts with only that changed."""
+    if case.lang != "en":
+        return text
+    return text.replace("Traditional Chinese used in Taiwan", "plain English").replace("Traditional Chinese", "plain English")
 
 
 def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
@@ -186,6 +196,7 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
                          "evidence_ids": list(dict.fromkeys(evidence_ids)), "actions": list(actions)}
         return {"status": "recorded"}
 
+    propose_repair.__doc__ = in_language(propose_repair.__doc__, case)
     return {f.__name__: f for f in (probe_site, read_log, read_config, list_files, search_runbook, propose_repair)}
 
 
@@ -196,7 +207,7 @@ def review(case: Case, sandbox: Sandbox) -> None:
     case.remaining = [row for row in sandbox.forecast(actions) if row["problem"]]
     # Match whole words, so text that a visitor puts in a URL is not quoted to the person on shift.
     wanted = [{row["path"], str(row["status"])} for row in case.remaining]
-    case.related_log = [line for line in sandbox.read_log() if any(w <= {t.rstrip(":") for t in line.split()} for w in wanted)]
+    case.related_log = [mask(line) for line in sandbox.read_log() if any(w <= {t.rstrip(":") for t in line.split()} for w in wanted)]
 
 
 def _decide(case: Case, sandbox: Sandbox) -> None:
@@ -287,7 +298,7 @@ def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> Sequentia
 
     def with_evidence(task: str):
         def provide(_ctx: Any) -> str:
-            return f"{RULES}{task}\n\n{site_status(case)}\n\n{EVIDENCE_MARKER}{json.dumps(case.evidence, ensure_ascii=False)}"
+            return f"{in_language(RULES, case)}{task}\n\n{site_status(case)}\n\n{EVIDENCE_MARKER}{json.dumps(case.evidence, ensure_ascii=False)}"
         return provide
 
     def agent(name: str, description: str, task: str, tool_names: list[str]) -> LlmAgent:
@@ -298,7 +309,7 @@ def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> Sequentia
     gate = SafetyGate(name="safety_gate", description="Checks the proposal with fixed rules.", case=case, sandbox=sandbox)
     if case.mode != "agents":
         # This agent keeps its own tool results in the conversation, so the evidence is not repeated in the instruction.
-        text = f"{RULES}{_single_agent_task(case.mode)}" + (f"\n\n{_all_runbooks()}" if case.mode == "full" else "")
+        text = f"{in_language(RULES, case)}{_single_agent_task(case.mode)}" + (f"\n\n{_all_runbooks()}" if case.mode == "full" else "")
         names = ["probe_site", "read_log", "read_config", "list_files", "propose_repair"]
         return SequentialAgent(name="night_shift", description="Finds and explains site problems.", sub_agents=[
             LlmAgent(name="single_agent", description="Does the whole shift.", model=model,

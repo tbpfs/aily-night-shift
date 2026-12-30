@@ -14,6 +14,7 @@ from google.adk.runners import InMemoryRunner
 from google.genai import types
 
 from nightshift.agents import ACTIONS, MODES, Case, build_night_shift
+from nightshift.history import History
 from nightshift.models import ModelError, ScriptedLlm
 from nightshift.sandbox import FAULTS, Sandbox
 
@@ -26,11 +27,12 @@ class DeskError(RuntimeError):
 
 
 class Desk:
-    def __init__(self, root: Path, model: BaseLlm, mode: str = "agents") -> None:
+    def __init__(self, root: Path, model: BaseLlm, mode: str = "agents", history: Path | None = None) -> None:
         if mode not in MODES:
             raise ValueError(f"unknown mode: {mode}")
         self.mode = mode
         self.sandbox = Sandbox(root)
+        self.history = History(history)
         self.model = model
         self.busy = False
         self.fault: str | None = None
@@ -60,12 +62,12 @@ class Desk:
         self.sandbox.break_with(fault_id)
         self.fault, self.run = fault_id, None
 
-    async def investigate(self) -> AsyncGenerator[dict, None]:
+    async def investigate(self, lang: str = "zh") -> AsyncGenerator[dict, None]:
         self._idle()
         self.busy = True
         started = time.perf_counter()
-        case = Case(mode=self.mode)
-        run = {"id": uuid.uuid4().hex, "status": "investigating", "events": []}
+        case = Case(mode=self.mode, lang=lang)
+        run = {"id": uuid.uuid4().hex, "status": "investigating", "lang": lang, "events": []}
         self.run = run
         calls = tokens = peak = 0
         prompt_tokens = 0
@@ -121,6 +123,11 @@ class Desk:
                 elapsed_ms=round((time.perf_counter() - started) * 1000), model=self.model.model, is_ai=self.is_ai,
             )
             self.busy = False
+            try:
+                self.history.add(run["id"], "investigated", drill=self.fault, lang=lang, **{k: run[k] for k in (
+                    "status", "model", "is_ai", "proposal", "remaining", "llm_calls", "tokens", "elapsed_ms")})
+            except OSError:
+                log.exception("The history file cannot be written")
         yield {"kind": "done", "run": run}
 
     def _pending(self, run_id: str) -> dict:
@@ -129,8 +136,15 @@ class Desk:
             raise DeskError("這個提案已經失效或處理過了。")
         return self.run
 
+    def _note(self, run: dict, event: str, **data: object) -> None:
+        try:
+            self.history.add(run["id"], event, **data)
+        except OSError as exc:
+            raise DeskError("處理紀錄寫不進去，所以沒有執行。") from exc
+
     def reject(self, run_id: str) -> dict:
         run = self._pending(run_id)
+        self._note(run, "rejected", status="rejected")
         run["status"] = "rejected"
         return run
 
@@ -139,7 +153,13 @@ class Desk:
         if run["revision"] != self.sandbox.revision:
             run["status"] = "stale"
             raise DeskError("網站在提案後有變動，請重新調查。")
+        self._note(run, "approved", status="approved")  # No record, no change.
         run["results"] = [getattr(self.sandbox, name)() for name in run["proposal"]["actions"] if name in ACTIONS]
         run["verification"] = self.sandbox.verify_after_next_cleanup()
         run["status"] = "failed" if any(row["problem"] for row in run["verification"]) else "resolved"
+        try:
+            self.history.add(run["id"], "repaired", status=run["status"], results=run["results"],
+                             still_broken=[row["path"] for row in run["verification"] if row["problem"]])
+        except OSError:
+            log.exception("The history file cannot be written")
         return run
