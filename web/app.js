@@ -15,6 +15,14 @@ const TITLES = {
   awaiting_approval: "等你核准", no_action: "網站正常，不用修", handoff: "手冊沒有對應的修法，請真人處理", blocked: "安全檢查沒過，請真人接手", rejected: "你退回了這個方案",
   resolved: "修好了", failed: "動作已執行，但網站還沒恢復", error: "調查沒有完成", stale: "方案已過期，請重新調查",
 };
+// The agents read the English reason; people read this.
+const REFUSALS = [
+  [/not needed/, "網站其實不需要這些動作，和手冊的確認條件不符。"],
+  [/healthy now/, "網站現在是正常的，不能修改。"],
+  [/evidence_ids/, "引用的證據不存在。"],
+  [/Unknown runbook/, "引用的手冊不存在。"],
+];
+const refusal = (reason) => (REFUSALS.find(([pattern]) => pattern.test(reason)) || [, "資料格式不對。"])[1];
 let state;
 
 const el = (tag, text, cls) => {
@@ -52,7 +60,7 @@ function addLog(e) {
   if (e.kind === "call") text = (TOOLS[e.tool] || (() => e.tool))(e.args || {});
   else if (e.kind === "result") {
     if (!e.data || !(e.data.error || e.data.status === "rejected")) return;
-    text = `被退回：${e.data.reason || e.data.error}`;
+    text = `程式退回：${refusal(e.data.reason || e.data.error)}`;
   }
   const li = el("li");
   li.append(el("span", AGENTS[e.agent] || "系統", "who"), el("span", text, e.kind === "error" ? "bad" : ""), el("time", `${(e.ms / 1000).toFixed(1)} 秒`));
