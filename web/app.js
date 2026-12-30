@@ -17,6 +17,8 @@ const TITLES = {
 };
 // The agents read the English reason; people read this.
 const REFUSALS = [
+  [/Cite only runbooks/, "還沒翻過對應的手冊就提案，要先查手冊。"],
+  [/stay broken/, "預演後還有地方沒修好，要再查一次手冊。"],
   [/not needed/, "網站其實不需要這些動作，和手冊的確認條件不符。"],
   [/healthy now/, "網站現在是正常的，不能修改。"],
   [/evidence_ids/, "引用的證據不存在。"],

@@ -86,7 +86,7 @@ class ScriptedLlm(BaseLlm):
         else:
             looks, query = [], "slow first response cold start"
 
-        if "search_runbook" in names:
+        if "propose_repair" not in names:
             steps = [*looks, _call("search_runbook", query=query)]
             return [steps[done]] if done < len(steps) else [types.Part(text="已比對設定、檔案與維運手冊。")]
 

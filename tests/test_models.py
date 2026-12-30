@@ -58,7 +58,7 @@ def test_lmstudio_protocol_through_the_real_runner(desk, investigate):
                                     "function": {"name": tool, "arguments": json.dumps(args)}}]}
         if "probe_site" in names:
             msg = call(["probe_site", "read_log"][done], {}) if done < 2 else {"content": "<think>x</think>主圖不見了"}
-        elif "search_runbook" in names:
+        elif "list_files" in names:
             msg = [call("list_files", {"area": "media"}), call("search_runbook", {"query": "image 404 release"}),
                    {"content": "漏傳圖片"}][done]
         else:
@@ -78,7 +78,7 @@ def test_lmstudio_protocol_through_the_real_runner(desk, investigate):
     for body in requests:
         ids = [c["id"] for m in body["messages"] for c in m.get("tool_calls", [])]
         assert [m["tool_call_id"] for m in body["messages"] if m["role"] == "tool"] == ids
-    schema = next(t for t in requests[-1]["tools"])["function"]["parameters"]
+    schema = next(t["function"]["parameters"] for t in requests[-1]["tools"] if t["function"]["name"] == "propose_repair")
     assert schema["type"] == "object" and schema["properties"]["actions"]["items"]["type"] == "string"
 
 

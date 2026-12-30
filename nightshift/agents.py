@@ -40,6 +40,7 @@ class Case:
     warnings: list[str] = field(default_factory=list)
     remaining: list[dict] = field(default_factory=list)
     related_log: list[str] = field(default_factory=list)
+    asked_to_look_again: bool = False
     verdict: Literal["pending", "ready", "no_action", "handoff", "blocked"] = "pending"
 
     def record(self, tool: str, args: dict, data: Any) -> dict:
@@ -52,6 +53,10 @@ def current_problems(case: Case) -> list[str] | None:
     """Problems in the most recent probe, or None before the first one. Old log errors do not count."""
     probes = [e["data"] for e in case.evidence if e["tool"] == "probe_site"]
     return [f"{row['path']}: {row['problem']}" for row in probes[-1] if row["problem"]] if probes else None
+
+
+def found_runbooks(case: Case) -> set[str]:
+    return {h["runbook_id"] for e in case.evidence if e["tool"] == "search_runbook" for h in e["data"]}
 
 
 def site_is_healthy(case: Case) -> bool:
@@ -124,12 +129,25 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
         if actions and site_is_healthy(case):
             return {"status": "rejected", "reason": "probe_site shows every page is healthy now, so nothing may be "
                     "changed. Errors in the log are already over. Send empty runbook_ids and actions."}
+        listed = {a for r in runbook_ids for a in RUNBOOKS[r].actions}
+        if not set(runbook_ids) <= found_runbooks(case) or not set(actions) <= listed:
+            return {"status": "rejected", "reason": "Cite only runbooks that search_runbook has returned, and use only the "
+                    "approved_actions they list. Call search_runbook now, then propose again."}
         unneeded = [a for a in actions if a in ACTIONS and not sandbox.needs(a)]
         if unneeded:
             return {"status": "rejected", "reason": f"The live site shows these actions are not needed: {unneeded}. The "
                     "runbook's confirmation steps do not match. Remove them and their runbooks. If nothing is left, send "
                     "empty runbook_ids and actions so that a person takes over. Then the diagnosis must tell that person the "
                     "direct cause that the log gives, not that a runbook does not match."}
+        # One search per kind of problem is expected. If fewer were made, a runbook may have been missed.
+        left = [r for r in sandbox.forecast(actions) if r["problem"]]
+        kinds = {p.split(": ", 1)[1] for p in current_problems(case) or []}
+        searches = sum(e["tool"] == "search_runbook" for e in case.evidence)
+        if left and searches < len(kinds) and not case.asked_to_look_again:
+            case.asked_to_look_again = True
+            return {"status": "rejected", "reason": f"A trial run on a copy shows these paths stay broken: "
+                    f"{[r['path'] + ': ' + r['problem'] for r in left]}. Call search_runbook for each of them. Add a runbook "
+                    "only if its confirmation steps match. If none does, send this proposal again."}
         case.proposal = {"runbook_ids": list(dict.fromkeys(runbook_ids)), "diagnosis": diagnosis,
                          "evidence_ids": list(dict.fromkeys(evidence_ids)), "actions": list(actions)}
         return {"status": "recorded"}
@@ -157,13 +175,12 @@ def _decide(case: Case, sandbox: Sandbox) -> None:
     books = [RUNBOOKS[r] for r in proposal["runbook_ids"]]
     actions = proposal["actions"]
     allowed = {a for book in books for a in book.actions}
-    found = {h["runbook_id"] for e in case.evidence if e["tool"] == "search_runbook" for h in e["data"]}
     healthy = site_is_healthy(case)
     case.checks = [
         {"label": "引用的證據都存在，且包含實際觀察", "ok": any(e["tool"] in OBSERVATIONS for e in cited)},
         {"label": "每個動作都在核准清單內", "ok": all(a in ACTIONS for a in actions)},
         {"label": "每個動作都符合引用的手冊", "ok": set(actions) <= allowed},
-        {"label": "手冊曾在這次調查中查到", "ok": found.issuperset(proposal["runbook_ids"])},
+        {"label": "手冊曾在這次調查中查到", "ok": found_runbooks(case).issuperset(proposal["runbook_ids"])},
         {"label": "網站現在真的有問題，才可以動手", "ok": not (actions and healthy)},
         {"label": "每個動作在網站上都確實需要", "ok": all(sandbox.needs(a) for a in actions)},
         {"label": "動作沒有重複", "ok": len(actions) == len(set(actions))},
@@ -231,7 +248,7 @@ def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> Sequentia
               "action they list, in order. If every page is healthy, or no runbook matches, send empty runbook_ids and "
               "actions; a person takes over when something is still broken. The diagnosis must name the direct cause of "
               "every current problem, also when no runbook covers it, because that person relies on it. If the proposal "
-              "is rejected, correct it and call again.",
-              ["propose_repair"]),
+              "is rejected, do what the reason says and call propose_repair again.",
+              ["search_runbook", "propose_repair"]),
         SafetyGate(name="safety_gate", description="Checks the proposal with fixed rules.", case=case, sandbox=sandbox),
     ])

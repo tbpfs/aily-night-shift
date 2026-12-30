@@ -190,10 +190,10 @@ def test_no_available_fix_goes_to_a_person(desk, investigate, books, status):
 def test_two_runbooks_can_be_repaired_together(desk, investigate):
     class TwoSearches(Proposer):
         def _next(self, names, done, evidence):
-            if "search_runbook" in names and "probe_site" not in names and done < 2:
+            if "list_files" in names and done < 2:
                 query = ("auth config missing after cleanup", "image 404 missing media after release")[done]
                 return [types.Part(function_call=types.FunctionCall(name="search_runbook", args={"query": query}))]
-            return super()._next(names, 9 if "search_runbook" in names and "probe_site" not in names else done, evidence)
+            return super()._next(names, 9 if "list_files" in names else done, evidence)
 
     desk.model = TwoSearches(model="two", override={
         "runbook_ids": ["RB-01", "RB-02"], "actions": ["scope_cleanup_rule", "restore_auth_config", "resync_media"]})
@@ -287,9 +287,9 @@ def test_forecast_is_right_and_never_touches_the_real_site(desk):
 def test_person_is_told_what_stays_broken_before_approving(desk, investigate, case, path):
     class Media(ScriptedLlm):
         def _next(self, names, done, evidence):
-            if "search_runbook" in names and "probe_site" not in names and not done:
+            if "list_files" in names and not done:
                 return [types.Part(function_call=types.FunctionCall(name="search_runbook", args={"query": "image 404 after release"}))]
-            if "propose_repair" in names and not done:
+            if "propose_repair" in names and done < 2:  # Sent again after being asked to look once more.
                 return [types.Part(function_call=types.FunctionCall(name="propose_repair", args={
                     "runbook_ids": ["RB-02"], "diagnosis": "x", "evidence_ids": ["E1"], "actions": ["resync_media"]}))]
             return [types.Part(text="ok")] if "probe_site" not in names else super()._next(names, done, evidence)
@@ -313,3 +313,38 @@ def test_handoff_quotes_the_log_but_not_the_visitor(desk, investigate):
 
 def test_every_case_a_person_takes_over_has_a_cause_to_name(desk):
     assert set(CAUSES) == {c for c, (_, final) in CASES.items() if final in ("handoff", "failed")}
+
+
+def test_runbooks_must_be_looked_up_before_they_are_cited(desk, investigate):
+    class NoSearch(Proposer):
+        def _next(self, names, done, evidence):
+            return [types.Part(text="skipped")] if "list_files" in names else super()._next(names, done, evidence)
+
+    desk.model = NoSearch(model="lazy", override={"runbook_ids": ["RB-03"], "actions": ["set_static_cache"]})
+    desk.break_site("cache")
+    events = investigate(desk)
+    assert desk.run["status"] == "blocked"
+    assert any(e["kind"] == "result" and "search_runbook" in e["data"].get("reason", "") for e in events)
+
+
+def test_missed_problem_is_sent_back_once_and_can_be_corrected(desk, investigate):
+    def call(name, **args):
+        return [types.Part(function_call=types.FunctionCall(name=name, args=args))]
+
+    class Learns(ScriptedLlm):
+        def _next(self, names, done, evidence):
+            if "propose_repair" not in names:
+                return super()._next(names, done, evidence)
+            first = {"diagnosis": "x", "evidence_ids": ["E1"], "runbook_ids": ["RB-01"],
+                     "actions": ["scope_cleanup_rule", "restore_auth_config"]}
+            both = {**first, "runbook_ids": ["RB-01", "RB-02"], "actions": [*first["actions"], "resync_media"]}
+            steps = [call("propose_repair", **first), call("search_runbook", query="image 404 after release"),
+                     call("propose_repair", **both), [types.Part(text="ok")]]
+            return steps[done]
+
+    desk.model = Learns(model="learns")
+    desk.break_site("two_admin_media")
+    events = investigate(desk)
+    assert sum("stay broken" in e["data"].get("reason", "") for e in events if e["kind"] == "result") == 1
+    assert desk.run["status"] == "awaiting_approval" and desk.run["remaining"] == []
+    assert desk.approve(desk.run["id"])["status"] == "resolved"
