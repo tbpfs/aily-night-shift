@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import time
 from contextlib import aclosing
 from pathlib import Path
 from typing import Literal
@@ -21,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WEB = {"/": "index.html", "/app.js": "app.js", "/en.js": "en.js", "/style.css": "style.css"}
 
 SHOP_EN = [
-    ('lang="zh-Hant"', 'lang="en"'), ('.svg"', '.svg?lang=en"'), ("夜晚營業中的楓葉雜貨店", "Maple Corner Shop, open at night"),
+    ('lang="zh-Hant"', 'lang="en"'), ("夜晚營業中的楓葉雜貨店", "Maple Corner Shop, open at night"),
     ("楓葉雜貨店門口", "The front of Maple Corner Shop"), ("楓葉雜貨店", "Maple Corner Shop"), ("開到天亮，歡迎光臨。", "Open all night. Come on in."),
     ("營業中", "OPEN"), ("店長後台", "Manager page"), ("登入設定正常，今日訂單 18 筆。", "Sign-in works. 18 orders today."),
     ("503 後台暫停服務", "503 Manager page unavailable"), ("登入設定無法載入。", "The sign-in settings could not be loaded."),
@@ -46,6 +48,7 @@ def create_app(desk: Desk | None = None) -> FastAPI:
     if desk is None:
         runtime = Path(os.getenv("NIGHTSHIFT_RUNTIME", ROOT / ".runtime"))
         desk = Desk(runtime / "sandbox", create_model(), history=runtime / "history.jsonl")
+    started = int(time.time())
     app = FastAPI(title="Aily Night Shift", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
@@ -111,6 +114,10 @@ def create_app(desk: Desk | None = None) -> FastAPI:
     async def sandbox_page(path: str, lang: str = "zh") -> Response:
         res = desk.sandbox.respond("/" + path)
         body = res.body
+        if res.media_type.startswith("text/html"):
+            # A new address after every change, so the browser cannot show a stored copy of a missing file.
+            version = f"lang={'en' if lang == 'en' else 'zh'}&v={started}-{desk.sandbox.revision}"
+            body = re.sub(r'(/sandbox/(?:media|static)/[^"?]+)"', rf'\1?{version}"', body)
         if lang == "en":  # Only the words change. Status and headers stay the same.
             for old, new in SHOP_EN:
                 body = body.replace(old, new)

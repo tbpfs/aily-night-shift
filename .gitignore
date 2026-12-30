@@ -3,3 +3,4 @@ __pycache__/
 .venv/
 .runtime/
 eval/results/
+*.egg-info/

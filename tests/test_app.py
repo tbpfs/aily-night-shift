@@ -85,3 +85,13 @@ def test_english_shift_answers_in_english(client):
     client.post("/api/break", json={"fault": "media"})
     run = json.loads(client.post("/api/investigate", json={"lang": "en"}).text.splitlines()[-1])["run"]
     assert run["lang"] == "en" and not re.search("[\u4e00-\u9fff]", run["proposal"]["diagnosis"])
+
+
+def test_browser_cannot_show_a_stored_copy_of_a_missing_image(client):
+    def image():
+        return re.search(r'src="([^"]*hero[^"]*)"', client.get("/sandbox/?lang=en").text)[1]
+
+    before = image()
+    assert client.get(before).status_code == 200 and "lang=en" in before
+    client.post("/api/break", json={"fault": "media"})
+    assert image() != before and client.get(image()).status_code == 404
