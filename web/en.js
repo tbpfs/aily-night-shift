@@ -140,6 +140,7 @@ const EN = {
   "本機模型沒有回傳內容。": "The local model returned nothing.",
   "本機模型回傳了空白內容。": "The local model returned an empty answer.",
   "連不上本機模型，請確認 LM Studio 已啟動伺服器。": "The local model cannot be reached. Check that the LM Studio server is running.",
+  "手冊的語意搜尋模型沒有回應，請確認它已載入。": "The runbook search model did not answer. Check that it is loaded.",
   "只接受 JSON。": "Only JSON is accepted.",
   "已完成網站檢查，並讀過今晚的紀錄。": "Site checked and tonight's log read.",
   "已比對設定、檔案與維運手冊。": "Settings, files, and runbooks compared.",

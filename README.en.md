@@ -42,11 +42,23 @@ What I learned:
 - **Three agents were not better than one.** They were slower, and a one-case difference does not show a winner.
 - **Keyword search misses other wording.** One real incident said "credentials file missing" while the runbook said "auth config". Both search designs missed the runbook and called a person.
 
-Limits of this test:
+### Finding a runbook that uses other words
+
+The comparison above used keyword search. I then wrote 40 search queries that mostly avoid the runbooks' own words, and committed them before trying any change. This scores only the search: is the right runbook in the top 3?
+
+| Search | 20 tuning queries | 20 held-out queries | Held-out, ranked first |
+| --- | --- | --- | --- |
+| Keyword (default) | 11/20 | 11/20 | 7/20 |
+| By meaning (`nomic-embed-text-v1.5`) | **19/20** | **19/20** | 15/20 |
+
+Word stemming and mixing both searches were also tried. Both were worse than search by meaning alone on the tuning queries, so I dropped them. The rank of every query is in the [search record](eval/published/2026-12-30-search.json). **This shows that the runbook is found, not that the agent repairs more sites.** That needs a new run with the real model, so keyword search is still the default.
+
+Limits of these tests:
 
 - Each case ran once. On the 16 cases that were new to every design, all four scored 14 or 15.
 - I wrote both the cases and the runbooks. The incident cases are rebuilt from my notes, not raw production logs.
 - 23 older cases had been used to tune the three-agent version.
+- I also wrote the search queries, and made them hard on purpose.
 - The results come from the model and the safety code together.
 
 ## Run it
@@ -62,13 +74,16 @@ Open <http://127.0.0.1:8792/?lang=en>. By default a scripted stand-in answers. *
 ```
 python -m pytest -q
 python eval/run_eval.py
+python eval/search_eval.py
 ```
+
+To search by meaning, load `nomic-embed-text-v1.5` in LM Studio and set `NIGHTSHIFT_EMBED_MODEL` to its name.
 
 There is no sign-in, so keep it on your own computer.
 
 ## Next
 
-1. Better search for different wording, tested on new cases.
+1. Run the real model again to see if search by meaning leads to more correct repairs.
 2. Decide whether one agent is enough.
 3. Sign-in and roles.
 4. A cloud deployment, tested again with a cloud model.
