@@ -55,12 +55,15 @@ def _call(tool: str, /, **args: Any) -> types.Part:
 class ScriptedLlm(BaseLlm):
     """Deterministic stand-in that follows the evidence, never the injected fault ID."""
 
+    _english: bool = PrivateAttr(default=False)
+
     async def generate_content_async(
         self, llm_request: LlmRequest, stream: bool = False
     ) -> AsyncGenerator[LlmResponse, None]:
         names = set(llm_request.tools_dict)
         done = sum(1 for c in llm_request.contents for p in c.parts or [] if p.function_response)
         instruction = str(llm_request.config.system_instruction or "")
+        self._english = "plain English" in instruction
         evidence: list[dict] = []
         if EVIDENCE_MARKER in instruction:
             evidence, _ = json.JSONDecoder().raw_decode(instruction.split(EVIDENCE_MARKER, 1)[1])
@@ -107,7 +110,8 @@ class ScriptedLlm(BaseLlm):
             return [_call("propose_repair", runbook_ids=[], diagnosis="網站目前正常，不需要修復。", evidence_ids=ids, actions=[])]
         return [_call(
             "propose_repair", runbook_ids=[books[0]["runbook_id"]], evidence_ids=ids, actions=books[0]["approved_actions"],
-            diagnosis=f"{path} 出現異常（{problem['problem']}），符合手冊 {books[0]['runbook_id']}。",
+            diagnosis=f"{path} has a problem ({problem['problem']}). It matches runbook {books[0]['runbook_id']}." if self._english
+            else f"{path} 出現異常（{problem['problem']}），符合手冊 {books[0]['runbook_id']}。",
         )]
 
 

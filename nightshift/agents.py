@@ -218,7 +218,7 @@ def _decide(case: Case, sandbox: Sandbox) -> None:
         case.verdict = "no_action"
         return
     if proposal is None:
-        case.checks = [{"label": "有提出修復方案", "ok": False}]
+        case.checks = [{"label": "必須提出修復方案", "ok": False}]
         case.verdict = "blocked"
         return
     cited = [e for e in case.evidence if e["id"] in proposal["evidence_ids"]]

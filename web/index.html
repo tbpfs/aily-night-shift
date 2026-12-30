@@ -9,44 +9,49 @@
 </head>
 <body>
   <header>
-    <h1>艾莉的 AI 夜班</h1>
-    <p id="backend" class="backend"></p>
+    <h1 data-t>艾莉的 AI 夜班</h1>
+    <div class="head-side">
+      <p id="backend" class="backend"></p>
+      <button type="button" id="lang" lang="en">English</button>
+    </div>
   </header>
   <main>
     <section class="shop" aria-labelledby="shop-title">
       <div class="section-head">
-        <h2 id="shop-title">楓葉雜貨店</h2>
-        <div class="tabs" role="group" aria-label="切換頁面">
-          <button type="button" data-page="" aria-pressed="true">首頁</button>
-          <button type="button" data-page="admin" aria-pressed="false">後台</button>
+        <h2 id="shop-title" data-t>楓葉雜貨店</h2>
+        <div class="tabs" role="group" aria-label="切換頁面" data-t-attr="aria-label">
+          <button type="button" data-page="" aria-pressed="true" data-t>首頁</button>
+          <button type="button" data-page="admin" aria-pressed="false" data-t>後台</button>
         </div>
       </div>
-      <iframe id="site" title="沙盒網站畫面" src="/sandbox/" width="640" height="320"></iframe>
+      <iframe id="site" title="沙盒網站畫面" data-t-attr="title" src="/sandbox/" width="640" height="320"></iframe>
       <table>
-        <caption class="sr-only">網站檢查結果</caption>
-        <thead><tr><th>項目</th><th>狀態</th></tr></thead>
+        <caption class="sr-only" data-t>網站檢查結果</caption>
+        <thead><tr><th data-t>項目</th><th data-t>狀態</th></tr></thead>
         <tbody id="checks"></tbody>
       </table>
       <form id="break-form">
-        <label for="fault">選一種故障</label>
+        <label for="fault" data-t>選一種故障</label>
         <div class="row">
           <select id="fault"></select>
-          <button type="submit">弄壞它</button>
+          <button type="submit" data-t>弄壞它</button>
         </div>
         <p id="fault-hint" class="hint"></p>
       </form>
-      <button type="button" id="reset" class="link">還原網站</button>
+      <button type="button" id="reset" class="link" data-t>還原網站</button>
     </section>
     <section class="shift" aria-labelledby="shift-title">
       <div class="section-head">
-        <h2 id="shift-title">值班紀錄</h2>
-        <button type="button" id="investigate" class="primary">請艾莉調查</button>
+        <h2 id="shift-title" data-t>值班紀錄</h2>
+        <button type="button" id="investigate" class="primary" data-t>請艾莉調查</button>
       </div>
       <p id="message" class="message" role="status"></p>
       <ol id="log"></ol>
       <article id="case" hidden></article>
+      <details id="past" hidden><summary></summary><ul></ul></details>
     </section>
   </main>
+  <script src="/en.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
