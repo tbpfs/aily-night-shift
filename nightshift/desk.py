@@ -108,6 +108,7 @@ class Desk:
                 run["status"] = "error"
             run.update(
                 proposal=case.proposal, checks=case.checks, warnings=case.warnings, evidence=case.evidence,
+                remaining=case.remaining, related_log=case.related_log,
                 action_labels=[ACTIONS.get(a, a) for a in (case.proposal or {}).get("actions", [])],
                 revision=self.sandbox.revision, llm_calls=calls, tokens=tokens if reported_tokens else None,
                 peak_call_tokens=peak if reported_tokens else None,

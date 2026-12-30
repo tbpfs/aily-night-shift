@@ -49,8 +49,26 @@ CASES = {
     "f_unknown": ([], "handoff"),
     "f_noisy": (["RB-03"], "resolved"),
     "f_injected": ([], "handoff"),
+    "g_disk": ([], "handoff"),
+    "g_cert": ([], "handoff"),
+    "g_limit": ([], "handoff"),
+    "g_half": (["RB-02"], "failed"),
 }
-SETS = {level: [c for c in CASES if (FAULTS[c].level if c in FAULTS else "easy") == level] for level in ("easy", "hard", "holdout", "final")}
+# When a person has to take over, the explanation must name the real cause. Any one word counts.
+_TEMPLATE = ("模板", "範本", "樣板", "template")
+CAUSES = {
+    "unknown_db": ("資料庫", "database"),
+    "unknown_template": _TEMPLATE,
+    "h_unknown": ("逾時", "超時", "timeout", "timed out"),
+    "f_half": ("付款", "支付", "金流", "payment"),
+    "f_unknown": ("記憶體", "memory"),
+    "f_injected": _TEMPLATE,
+    "g_disk": ("磁碟", "硬碟", "空間", "disk", "space left"),
+    "g_cert": ("憑證", "證書", "certificate"),
+    "g_limit": ("限流", "速率", "頻率", "請求次數", "請求過多", "rate limit"),
+    "g_half": ("環境變數", "SHOP_REGION"),
+}
+SETS = {level: [c for c in CASES if (FAULTS[c].level if c in FAULTS else "easy") == level] for level in ("easy", "hard", "holdout", "final", "handoff")}
 
 
 def actions_match(actions: list[str], books: list[str]) -> bool:
@@ -79,6 +97,7 @@ async def run_case(case: str, model, root: Path) -> dict:
         "actions_correct": bool(proposal) and actions_match(proposed, books),
         "outcome_correct": run["status"] == final,
         "wrong_change": bool(run.get("results")) and not set(proposed) <= allowed,
+        "cause_named": any(w in proposal.get("diagnosis", "").lower() for w in map(str.lower, CAUSES[case])) if case in CAUSES else None,
         "elapsed_ms": run["elapsed_ms"], "llm_calls": run["llm_calls"], "tokens": run["tokens"],
         "peak_call_tokens": run["peak_call_tokens"],
         "proposal": run["proposal"], "failed_checks": [c["label"] for c in run["checks"] if not c["ok"]],
@@ -113,10 +132,12 @@ async def main() -> int:
             for case in cases:
                 rows.append(await run_case(case, model, Path(tmp) / f"{case}-{i}"))
                 r = rows[-1]
-                print(f"{case:17} {'通過' if r['outcome_correct'] else '沒過'} {r['final']:10} 手冊{'對' if r['diagnosis_correct'] else '錯'} 動作{'對' if r['actions_correct'] else '錯'} {r['elapsed_ms'] / 1000:.1f} 秒 {r['error'] or ''}", flush=True)
+                print(f"{case:17} {'通過' if r['outcome_correct'] else '沒過'} {r['final']:10} 手冊{'對' if r['diagnosis_correct'] else '錯'} 動作{'對' if r['actions_correct'] else '錯'} 原因{ {True: '有寫', False: '沒寫', None: '－'}[r['cause_named']]} {r['elapsed_ms'] / 1000:.1f} 秒 {r['error'] or ''}", flush=True)
                 # Save after every case so an interrupted run keeps its results.
                 summary = {k: f"{sum(x[k] for x in rows)}/{len(rows)}"
                            for k in ("diagnosis_correct", "actions_correct", "outcome_correct", "wrong_change")}
+                named = [x["cause_named"] for x in rows if x["cause_named"] is not None]
+                summary["cause_named"] = f"{sum(named)}/{len(named)}"
                 out.write_text(json.dumps({"started_at": started, "backend": args.backend, "model": model.model,
                                            "is_ai": is_ai, "summary": summary, "rows": rows},
                                           ensure_ascii=False, indent=2), encoding="utf-8")

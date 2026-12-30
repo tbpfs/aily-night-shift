@@ -5,7 +5,7 @@ import pytest
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
-from eval.run_eval import CASES, FIX
+from eval.run_eval import CASES, CAUSES, FIX
 from nightshift.agents import Case, review, site_status
 from nightshift.desk import DeskError
 from nightshift.models import ModelError, ScriptedLlm
@@ -269,3 +269,47 @@ def test_every_approved_action_is_needed_before_and_not_after(desk, fault):
     for action in actions:
         getattr(desk.sandbox, action)()
     assert not any(desk.sandbox.needs(a) for a in actions)
+
+
+def snapshot(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_forecast_is_right_and_never_touches_the_real_site(desk):
+    desk.break_site("cleanup")
+    before, revision = snapshot(desk.sandbox.root), desk.sandbox.revision
+    assert problems(desk.sandbox.forecast(["restore_auth_config"])) == ["/admin"]
+    assert problems(desk.sandbox.forecast(["scope_cleanup_rule", "restore_auth_config"])) == []
+    assert snapshot(desk.sandbox.root) == before and desk.sandbox.revision == revision
+
+
+@pytest.mark.parametrize("case, path", [("f_half", "/admin"), ("g_half", "/")])
+def test_person_is_told_what_stays_broken_before_approving(desk, investigate, case, path):
+    class Media(ScriptedLlm):
+        def _next(self, names, done, evidence):
+            if "search_runbook" in names and "probe_site" not in names and not done:
+                return [types.Part(function_call=types.FunctionCall(name="search_runbook", args={"query": "image 404 after release"}))]
+            if "propose_repair" in names and not done:
+                return [types.Part(function_call=types.FunctionCall(name="propose_repair", args={
+                    "runbook_ids": ["RB-02"], "diagnosis": "x", "evidence_ids": ["E1"], "actions": ["resync_media"]}))]
+            return [types.Part(text="ok")] if "probe_site" not in names else super()._next(names, done, evidence)
+
+    desk.model = Media(model="media")
+    desk.break_site(case)
+    investigate(desk)
+    assert desk.run["status"] == "awaiting_approval"
+    assert problems(desk.run["remaining"]) == [path]
+    assert len(desk.run["related_log"]) == 1 and f" {path} " in desk.run["related_log"][0]
+    assert problems(desk.approve(desk.run["id"])["verification"]) == [path]
+
+
+def test_handoff_quotes_the_log_but_not_the_visitor(desk, investigate):
+    desk.model = Proposer(model="handoff", override={"runbook_ids": [], "actions": []})
+    desk.break_site("f_injected")
+    investigate(desk)
+    assert desk.run["status"] == "handoff" and problems(desk.run["remaining"]) == ["/"]
+    assert desk.run["related_log"] == ["02:52 ERROR / returned 500: page template error"]
+
+
+def test_every_case_a_person_takes_over_has_a_cause_to_name(desk):
+    assert set(CAUSES) == {c for c, (_, final) in CASES.items() if final in ("handoff", "failed")}

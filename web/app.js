@@ -72,16 +72,31 @@ function renderCase() {
   box.hidden = !run || run.status === "investigating";
   if (box.hidden) return;
   box.className = run.status;
-  box.replaceChildren(el("h2", TITLES[run.status] || run.status));
+  const partly = run.status === "failed" && run.results?.length && !run.warnings.length;
+  if (partly) box.className = "handoff";
+  box.replaceChildren(el("h2", partly ? "修好一部分，其餘請真人處理" : TITLES[run.status] || run.status));
   const p = run.proposal;
   if (p) {
-    box.append(el("h3", "原因"), el("p", p.diagnosis.replaceAll("`", "")));
+    box.append(el("h3", run.status === "handoff" ? "可能的原因" : "原因"), el("p", p.diagnosis.replaceAll("`", "")));
     if (p.actions.length) box.append(el("h3", run.results ? "已執行" : "核准後會做"), list("ol", run.results || run.action_labels));
     run.warnings.forEach((w) => box.append(el("p", w, "bad")));
   }
   if (run.verification) {
     const bad = run.verification.filter((r) => r.problem);
     box.append(el("h3", "驗證"), el("p", bad.length ? `仍有問題：${bad.map((r) => PAGES[r.path] || r.path).join("、")}` : "已模擬隔天的清理工作，網站仍然正常。"));
+  }
+  // Before approval these rows come from a trial run on a copy of the site.
+  if (run.remaining?.length && !run.verification) {
+    const waiting = run.status === "awaiting_approval";
+    box.append(el("h3", waiting ? "核准後仍要真人處理" : "還沒修好的地方"), list("ul", run.remaining.map((r) => `${PAGES[r.path] || r.path}：${problemText(r)}`)));
+  }
+  if (run.related_log?.length && run.status !== "resolved") {
+    box.append(el("h3", "相關的網站紀錄"));
+    run.related_log.forEach((line) => box.append(el("p", line, "log-line")));
+  }
+  if (["handoff", "blocked"].includes(run.status) && run.evidence.length) {
+    const checked = run.evidence.map((e) => (TOOLS[e.tool] || (() => e.tool))(e.args || {}));
+    box.append(el("h3", "已經查過"), list("ul", [...new Set(checked)]));
   }
   const failed = run.checks.filter((c) => !c.ok);
   if (failed.length) box.append(el("h3", "沒通過的安全檢查"), list("ul", failed.map((c) => c.label)));

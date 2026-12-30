@@ -38,6 +38,8 @@ class Case:
     proposal: dict | None = None
     checks: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    remaining: list[dict] = field(default_factory=list)
+    related_log: list[str] = field(default_factory=list)
     verdict: Literal["pending", "ready", "no_action", "handoff", "blocked"] = "pending"
 
     def record(self, tool: str, args: dict, data: Any) -> dict:
@@ -109,7 +111,8 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
         Args:
             runbook_ids: Matching runbooks, one for each separate problem, such as ["RB-02"].
                 Empty if the site is healthy or if no runbook matches.
-            diagnosis: Cause in Traditional Chinese, in one or two plain sentences.
+            diagnosis: The cause of every current problem, in Traditional Chinese, in one to three plain sentences.
+                Also name the cause of problems that no runbook covers.
             evidence_ids: Evidence that supports the diagnosis, such as E1.
             actions: Approved action names from those runbooks, in order. Empty if the site is healthy or no runbook matches.
         """
@@ -125,7 +128,8 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
         if unneeded:
             return {"status": "rejected", "reason": f"The live site shows these actions are not needed: {unneeded}. The "
                     "runbook's confirmation steps do not match. Remove them and their runbooks. If nothing is left, send "
-                    "empty runbook_ids and actions so that a person takes over."}
+                    "empty runbook_ids and actions so that a person takes over. Then the diagnosis must tell that person the "
+                    "direct cause that the log gives, not that a runbook does not match."}
         case.proposal = {"runbook_ids": list(dict.fromkeys(runbook_ids)), "diagnosis": diagnosis,
                          "evidence_ids": list(dict.fromkeys(evidence_ids)), "actions": list(actions)}
         return {"status": "recorded"}
@@ -134,7 +138,16 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
 
 
 def review(case: Case, sandbox: Sandbox) -> None:
-    """Decide in code whether a person may be asked to approve the proposal."""
+    """Decide in code whether a person may approve, and write down what will still be broken."""
+    _decide(case, sandbox)
+    actions = case.proposal["actions"] if case.verdict == "ready" else []
+    case.remaining = [row for row in sandbox.forecast(actions) if row["problem"]]
+    # Match whole words, so text that a visitor puts in a URL is not quoted to the person on shift.
+    wanted = [{row["path"], str(row["status"])} for row in case.remaining]
+    case.related_log = [line for line in sandbox.read_log() if any(w <= {t.rstrip(":") for t in line.split()} for w in wanted)]
+
+
+def _decide(case: Case, sandbox: Sandbox) -> None:
     proposal = case.proposal
     if proposal is None:
         case.checks = [{"label": "有提出修復方案", "ok": False}]
@@ -208,15 +221,17 @@ def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> Sequentia
         agent("investigator", "Finds the cause.",
               "Find the cause of every problem that probe_site shows. Different paths can fail for different reasons, so "
               "handle each kind of problem separately: inspect the related files or configuration, then call "
-              "search_runbook with keywords for that problem only. Finish all of them before you answer. If the site is "
-              "healthy, only call search_runbook once. Then state the likely cause of each problem.",
+              "search_runbook with keywords for that problem only. A runbook applies only if its confirmation steps match "
+              "the evidence; otherwise the cause is what the log says about that path. Finish all of them before you "
+              "answer. If the site is healthy, only call search_runbook once. Then state the likely cause of each problem.",
               ["read_config", "list_files", "search_runbook"]),
         agent("repair_planner", "Proposes a repair.",
               "Call propose_repair once. Choose the runbook whose confirmation steps match the evidence, not just the "
               "first result. Check every problem that probe_site shows and include one runbook for each cause. Use every approved "
               "action they list, in order. If every page is healthy, or no runbook matches, send empty runbook_ids and "
-              "actions; a person takes over when something is still broken. If the proposal is rejected, correct it and "
-              "call again.",
+              "actions; a person takes over when something is still broken. The diagnosis must name the direct cause of "
+              "every current problem, also when no runbook covers it, because that person relies on it. If the proposal "
+              "is rejected, correct it and call again.",
               ["propose_repair"]),
         SafetyGate(name="safety_gate", description="Checks the proposal with fixed rules.", case=case, sandbox=sandbox),
     ])
