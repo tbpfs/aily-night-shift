@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from nightshift.desk import Desk, DeskError
+from nightshift.meaning import create_search
 from nightshift.models import create_model
 from nightshift.sandbox import FAULTS
 
@@ -47,7 +48,7 @@ class RunRequest(BaseModel):
 def create_app(desk: Desk | None = None) -> FastAPI:
     if desk is None:
         runtime = Path(os.getenv("NIGHTSHIFT_RUNTIME", ROOT / ".runtime"))
-        desk = Desk(runtime / "sandbox", create_model(), history=runtime / "history.jsonl")
+        desk = Desk(runtime / "sandbox", create_model(), history=runtime / "history.jsonl", search=create_search())
     started = int(time.time())
     app = FastAPI(title="Aily Night Shift", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])

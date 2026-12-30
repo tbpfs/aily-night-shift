@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 
 from google.adk.agents.run_config import RunConfig, StreamingMode
@@ -15,7 +15,9 @@ from google.genai import types
 
 from nightshift.agents import ACTIONS, MODES, Case, build_night_shift
 from nightshift.history import History
+from nightshift.meaning import search_name
 from nightshift.models import ModelError, ScriptedLlm
+from nightshift.runbooks import search as keyword_search
 from nightshift.sandbox import FAULTS, Sandbox
 
 MAX_LLM_CALLS = 20
@@ -27,13 +29,15 @@ class DeskError(RuntimeError):
 
 
 class Desk:
-    def __init__(self, root: Path, model: BaseLlm, mode: str = "agents", history: Path | None = None) -> None:
+    def __init__(self, root: Path, model: BaseLlm, mode: str = "agents", history: Path | None = None,
+                 search: Callable = keyword_search) -> None:
         if mode not in MODES:
             raise ValueError(f"unknown mode: {mode}")
         self.mode = mode
         self.sandbox = Sandbox(root)
         self.history = History(history)
         self.model = model
+        self.search = search
         self.busy = False
         self.fault: str | None = None
         self.run: dict | None = None
@@ -66,8 +70,8 @@ class Desk:
         self._idle()
         self.busy = True
         started = time.perf_counter()
-        case = Case(mode=self.mode, lang=lang)
-        run = {"id": uuid.uuid4().hex, "status": "investigating", "lang": lang, "events": []}
+        case = Case(mode=self.mode, lang=lang, search=self.search)
+        run = {"id": uuid.uuid4().hex, "status": "investigating", "lang": lang, "search": search_name(self.search), "events": []}
         self.run = run
         calls = tokens = peak = 0
         prompt_tokens = 0
@@ -125,7 +129,7 @@ class Desk:
             self.busy = False
             try:
                 self.history.add(run["id"], "investigated", drill=self.fault, lang=lang, **{k: run[k] for k in (
-                    "status", "model", "is_ai", "proposal", "remaining", "llm_calls", "tokens", "elapsed_ms")})
+                    "status", "model", "is_ai", "search", "proposal", "remaining", "llm_calls", "tokens", "elapsed_ms")})
             except OSError:
                 log.exception("The history file cannot be written")
         yield {"kind": "done", "run": run}

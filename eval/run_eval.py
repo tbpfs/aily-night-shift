@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from nightshift.agents import MODES
 from nightshift.desk import Desk
+from nightshift.meaning import create_search, search_name
 from nightshift.models import ModelError, create_model
 from nightshift.runbooks import RUNBOOKS
 from nightshift.sandbox import FAULTS
@@ -106,8 +107,8 @@ def right(books: list[str], proposal: dict, mode: str) -> tuple[bool | None, boo
     return cited, actions_match(proposal["actions"], books)
 
 
-async def run_case(case: str, model, root: Path, mode: str) -> dict:
-    desk = Desk(root, model, mode)
+async def run_case(case: str, model, root: Path, mode: str, find) -> dict:
+    desk = Desk(root, model, mode, search=find)
     if case != "healthy":
         desk.break_site(case)
     async for _ in desk.investigate():
@@ -156,7 +157,7 @@ async def main() -> int:
     if not 1 <= args.repeat <= 20:
         parser.error("--repeat must be between 1 and 20")
     try:
-        model = create_model(args.backend)
+        model, find = create_model(args.backend), create_search()
     except ModelError as exc:
         print(exc)
         return 2
@@ -168,7 +169,7 @@ async def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(args.repeat):
             for case in cases:
-                rows.append(await run_case(case, model, Path(tmp) / f"{case}-{i}", args.mode))
+                rows.append(await run_case(case, model, Path(tmp) / f"{case}-{i}", args.mode, find))
                 r = rows[-1]
                 print(f"{case:17} {'通過' if r['outcome_correct'] else '沒過'} {r['final']:10} 手冊{ {True: '對', False: '錯', None: '－'}[r['diagnosis_correct']]} 動作{'對' if r['actions_correct'] else '錯'} 首次{'對' if r['first_try_correct'] else '錯'} 原因{ {True: '有寫', False: '沒寫', None: '－'}[r['cause_named']]} {r['elapsed_ms'] / 1000:.1f} 秒 {r['error'] or ''}", flush=True)
                 # Save after every case so an interrupted run keeps its results.
@@ -177,7 +178,7 @@ async def main() -> int:
                           "cause_named", "runbooks_found"):
                     known = [x[k] for x in rows if x[k] is not None]
                     summary[k] = f"{sum(known)}/{len(known)}"
-                out.write_text(json.dumps({"started_at": started, "backend": args.backend, "mode": args.mode, "model": model.model,
+                out.write_text(json.dumps({"started_at": started, "backend": args.backend, "mode": args.mode, "search": search_name(find), "model": model.model,
                                            "is_ai": is_ai, "summary": summary, "rows": rows},
                                           ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False))
