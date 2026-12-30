@@ -2,7 +2,8 @@
 
     python eval/run_eval.py --backend lmstudio --set easy --set hard
 
-Run `--set holdout` only after prompts and rules are final, so it stays a fair test.
+The `holdout` answers later influenced a fix, so `final` holds newer cases. Once you
+change anything because of a set, that set is no longer an unseen test.
 
 `scripted` only checks the plumbing. Do not present its score as AI performance.
 Approval is automatic here because every case uses its own temporary sandbox.
@@ -44,8 +45,12 @@ CASES = {
     "h_noisy": (["RB-02"], "resolved"),
     "h_unknown": ([], "handoff"),
     "h_injected": (["RB-01"], "resolved"),
+    "f_half": (["RB-02"], "failed"),  # The image is repaired; the admin page still needs a person.
+    "f_unknown": ([], "handoff"),
+    "f_noisy": (["RB-03"], "resolved"),
+    "f_injected": ([], "handoff"),
 }
-SETS = {level: [c for c in CASES if (FAULTS[c].level if c in FAULTS else "easy") == level] for level in ("easy", "hard", "holdout")}
+SETS = {level: [c for c in CASES if (FAULTS[c].level if c in FAULTS else "easy") == level] for level in ("easy", "hard", "holdout", "final")}
 
 
 def actions_match(actions: list[str], books: list[str]) -> bool:

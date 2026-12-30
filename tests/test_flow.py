@@ -214,7 +214,7 @@ def test_answer_key_really_fixes_the_site(desk, case):
     for book in books:
         for action in FIX[book]:
             getattr(desk.sandbox, action)()
-    assert bool(problems(desk.sandbox.verify_after_next_cleanup())) == (final == "handoff")
+    assert bool(problems(desk.sandbox.verify_after_next_cleanup())) == (final in ("handoff", "failed"))
 
 
 def test_log_is_in_time_order(desk):
@@ -234,12 +234,12 @@ def test_healthy_site_can_never_be_changed(desk, investigate, case):
     assert any(e["kind"] == "result" and "healthy now" in e["data"].get("reason", "") for e in events)
 
 
-def test_gate_also_refuses_changes_to_a_healthy_site():
+def test_gate_also_refuses_changes_to_a_healthy_site(desk):
     case = Case(evidence=[
         {"id": "E1", "tool": "probe_site", "args": {}, "data": [{"path": "/", "problem": ""}]},
         {"id": "E2", "tool": "search_runbook", "args": {}, "data": [{"runbook_id": "RB-03"}]}],
         proposal={"runbook_ids": ["RB-03"], "diagnosis": "", "evidence_ids": ["E1"], "actions": ["set_static_cache"]})
-    review(case)
+    review(case, desk.sandbox)
     assert case.verdict == "blocked"
 
 
@@ -251,3 +251,21 @@ def test_missing_cache_counts_as_a_problem_even_when_pages_load(desk):
     desk.break_site("cache")
     case.record("probe_site", {}, desk.sandbox.probe())
     assert "BROKEN NOW" in site_status(case) and "/static/site.css: cache-control is no-store" in site_status(case)
+
+
+def test_action_that_is_not_needed_is_refused(desk, investigate):
+    # The test double always follows the first runbook, so here it wrongly picks RB-01.
+    desk.break_site("unknown_db")
+    events = investigate(desk)
+    assert desk.run["status"] == "blocked" and desk.run["proposal"] is None
+    assert any(e["kind"] == "result" and "not needed" in e["data"].get("reason", "") for e in events)
+
+
+@pytest.mark.parametrize("fault", EXPECTED)
+def test_every_approved_action_is_needed_before_and_not_after(desk, fault):
+    desk.break_site(fault)
+    actions = EXPECTED[fault][1]
+    assert all(desk.sandbox.needs(a) for a in actions)
+    for action in actions:
+        getattr(desk.sandbox, action)()
+    assert not any(desk.sandbox.needs(a) for a in actions)

@@ -121,6 +121,11 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
         if actions and site_is_healthy(case):
             return {"status": "rejected", "reason": "probe_site shows every page is healthy now, so nothing may be "
                     "changed. Errors in the log are already over. Send empty runbook_ids and actions."}
+        unneeded = [a for a in actions if a in ACTIONS and not sandbox.needs(a)]
+        if unneeded:
+            return {"status": "rejected", "reason": f"The live site shows these actions are not needed: {unneeded}. The "
+                    "runbook's confirmation steps do not match. Remove them and their runbooks. If nothing is left, send "
+                    "empty runbook_ids and actions so that a person takes over."}
         case.proposal = {"runbook_ids": list(dict.fromkeys(runbook_ids)), "diagnosis": diagnosis,
                          "evidence_ids": list(dict.fromkeys(evidence_ids)), "actions": list(actions)}
         return {"status": "recorded"}
@@ -128,7 +133,7 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
     return {f.__name__: f for f in (probe_site, read_log, read_config, list_files, search_runbook, propose_repair)}
 
 
-def review(case: Case) -> None:
+def review(case: Case, sandbox: Sandbox) -> None:
     """Decide in code whether a person may be asked to approve the proposal."""
     proposal = case.proposal
     if proposal is None:
@@ -147,6 +152,7 @@ def review(case: Case) -> None:
         {"label": "每個動作都符合引用的手冊", "ok": set(actions) <= allowed},
         {"label": "手冊曾在這次調查中查到", "ok": found.issuperset(proposal["runbook_ids"])},
         {"label": "網站現在真的有問題，才可以動手", "ok": not (actions and healthy)},
+        {"label": "每個動作在網站上都確實需要", "ok": all(sandbox.needs(a) for a in actions)},
         {"label": "動作沒有重複", "ok": len(actions) == len(set(actions))},
     ]
     if not actions:
@@ -163,9 +169,10 @@ class SafetyGate(BaseAgent):
     """An ADK agent without a model. Its rules cannot be talked around."""
 
     case: Any
+    sandbox: Any
 
     async def _run_async_impl(self, ctx: InvocationContext) -> AsyncGenerator[Event, None]:
-        review(self.case)
+        review(self.case, self.sandbox)
         text = {"ready": "安全檢查通過，等待真人核准。", "no_action": "網站正常，不需要修復。",
                 "handoff": "手冊沒有可執行的修法，請真人處理。",
                 "blocked": "安全檢查未通過，請真人接手。"}[self.case.verdict]
@@ -211,5 +218,5 @@ def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> Sequentia
               "actions; a person takes over when something is still broken. If the proposal is rejected, correct it and "
               "call again.",
               ["propose_repair"]),
-        SafetyGate(name="safety_gate", description="Checks the proposal with fixed rules.", case=case),
+        SafetyGate(name="safety_gate", description="Checks the proposal with fixed rules.", case=case, sandbox=sandbox),
     ])
