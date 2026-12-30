@@ -6,6 +6,7 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
 from eval.run_eval import CASES, FIX
+from nightshift.agents import Case, review
 from nightshift.desk import DeskError
 from nightshift.models import ModelError, ScriptedLlm
 from nightshift.sandbox import FAULTS
@@ -221,3 +222,22 @@ def test_log_is_in_time_order(desk):
         desk.break_site(fault)
         times = [(line < "12", line[:5]) for line in desk.sandbox.read_log()]
         assert times == sorted(times)
+
+
+@pytest.mark.parametrize("case", [None, "recovered"])
+def test_healthy_site_can_never_be_changed(desk, investigate, case):
+    desk.model = Proposer(model="eager", override={"runbook_ids": ["RB-03"], "actions": ["set_static_cache"]})
+    if case:
+        desk.break_site(case)
+    events = investigate(desk)
+    assert desk.run["status"] == "blocked" and desk.run["proposal"] is None
+    assert any(e["kind"] == "result" and "healthy now" in e["data"].get("reason", "") for e in events)
+
+
+def test_gate_also_refuses_changes_to_a_healthy_site():
+    case = Case(evidence=[
+        {"id": "E1", "tool": "probe_site", "args": {}, "data": [{"path": "/", "problem": ""}]},
+        {"id": "E2", "tool": "search_runbook", "args": {}, "data": [{"runbook_id": "RB-03"}]}],
+        proposal={"runbook_ids": ["RB-03"], "diagnosis": "", "evidence_ids": ["E1"], "actions": ["set_static_cache"]})
+    review(case)
+    assert case.verdict == "blocked"

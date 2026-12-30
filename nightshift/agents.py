@@ -46,6 +46,12 @@ class Case:
         return {"evidence_id": item["id"], "data": data}
 
 
+def site_is_healthy(case: Case) -> bool:
+    """True if the most recent probe found no problem. Old log errors do not count."""
+    probes = [e["data"] for e in case.evidence if e["tool"] == "probe_site"]
+    return bool(probes) and not any(row["problem"] for row in probes[-1])
+
+
 def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
     def probe_site() -> dict:
         """Check every page and file on the site. Returns status, cache header, and any problem."""
@@ -100,6 +106,9 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
             return {"status": "rejected", "reason": f"Unknown runbook. Use only {sorted(RUNBOOKS)}, or an empty list."}
         if not evidence_ids or not set(evidence_ids) <= known:
             return {"status": "rejected", "reason": f"evidence_ids must come from {sorted(known)}."}
+        if actions and site_is_healthy(case):
+            return {"status": "rejected", "reason": "probe_site shows every page is healthy now, so nothing may be "
+                    "changed. Errors in the log are already over. Send empty runbook_ids and actions."}
         case.proposal = {"runbook_ids": list(dict.fromkeys(runbook_ids)), "diagnosis": diagnosis,
                          "evidence_ids": list(dict.fromkeys(evidence_ids)), "actions": list(actions)}
         return {"status": "recorded"}
@@ -119,12 +128,13 @@ def review(case: Case) -> None:
     actions = proposal["actions"]
     allowed = {a for book in books for a in book.actions}
     found = {h["runbook_id"] for e in case.evidence if e["tool"] == "search_runbook" for h in e["data"]}
-    healthy = not any(row["problem"] for e in case.evidence if e["tool"] == "probe_site" for row in e["data"])
+    healthy = site_is_healthy(case)
     case.checks = [
         {"label": "引用的證據都存在，且包含實際觀察", "ok": any(e["tool"] in OBSERVATIONS for e in cited)},
         {"label": "每個動作都在核准清單內", "ok": all(a in ACTIONS for a in actions)},
         {"label": "每個動作都符合引用的手冊", "ok": set(actions) <= allowed},
         {"label": "手冊曾在這次調查中查到", "ok": found.issuperset(proposal["runbook_ids"])},
+        {"label": "網站現在真的有問題，才可以動手", "ok": not (actions and healthy)},
         {"label": "動作沒有重複", "ok": len(actions) == len(set(actions))},
     ]
     if not actions:
@@ -173,15 +183,18 @@ def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> Sequentia
 
     return SequentialAgent(name="night_shift", description="Finds and explains site problems.", sub_agents=[
         agent("triage", "Checks what is broken.",
-              "Call probe_site, then read_log. Then state what is broken, or that the site is healthy.",
+              "Call probe_site, then read_log. Then list every path with a problem, or state that the site is healthy. "
+              "probe_site shows the site now; an error in the log may already be over.",
               ["probe_site", "read_log"]),
         agent("investigator", "Finds the cause.",
-              "Find the cause of the problem in the evidence. Inspect the related files or configuration, then call "
-              "search_runbook. If the site is healthy, only call search_runbook once. Then state the likely cause.",
+              "Find the cause of every problem that probe_site shows. Different paths can fail for different reasons, so "
+              "handle each kind of problem separately: inspect the related files or configuration, then call "
+              "search_runbook with keywords for that problem only. Finish all of them before you answer. If the site is "
+              "healthy, only call search_runbook once. Then state the likely cause of each problem.",
               ["read_config", "list_files", "search_runbook"]),
         agent("repair_planner", "Proposes a repair.",
               "Call propose_repair once. Choose the runbook whose confirmation steps match the evidence, not just the "
-              "first result. If there are several separate problems, include one runbook for each. Use every approved "
+              "first result. Check every problem that probe_site shows and include one runbook for each cause. Use every approved "
               "action they list, in order. If every page is healthy, or no runbook matches, send empty runbook_ids and "
               "actions; a person takes over when something is still broken. If the proposal is rejected, correct it and "
               "call again.",
