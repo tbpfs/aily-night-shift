@@ -46,10 +46,22 @@ class Case:
         return {"evidence_id": item["id"], "data": data}
 
 
-def site_is_healthy(case: Case) -> bool:
-    """True if the most recent probe found no problem. Old log errors do not count."""
+def current_problems(case: Case) -> list[str] | None:
+    """Problems in the most recent probe, or None before the first one. Old log errors do not count."""
     probes = [e["data"] for e in case.evidence if e["tool"] == "probe_site"]
-    return bool(probes) and not any(row["problem"] for row in probes[-1])
+    return [f"{row['path']}: {row['problem']}" for row in probes[-1] if row["problem"]] if probes else None
+
+
+def site_is_healthy(case: Case) -> bool:
+    return current_problems(case) == []
+
+
+def site_status(case: Case) -> str:
+    """The verdict is computed here so that no model has to decide what counts as healthy."""
+    problems = current_problems(case)
+    if problems is None:
+        return "SITE STATUS: not checked yet."
+    return f"SITE STATUS: BROKEN NOW: {'; '.join(problems)}." if problems else "SITE STATUS: healthy now."
 
 
 def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
@@ -173,7 +185,7 @@ def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> Sequentia
 
     def with_evidence(task: str):
         def provide(_ctx: Any) -> str:
-            return f"{RULES}{task}\n\n{EVIDENCE_MARKER}{json.dumps(case.evidence, ensure_ascii=False)}"
+            return f"{RULES}{task}\n\n{site_status(case)}\n\n{EVIDENCE_MARKER}{json.dumps(case.evidence, ensure_ascii=False)}"
         return provide
 
     def agent(name: str, description: str, task: str, tool_names: list[str]) -> LlmAgent:

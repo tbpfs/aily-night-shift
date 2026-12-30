@@ -6,7 +6,7 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
 from eval.run_eval import CASES, FIX
-from nightshift.agents import Case, review
+from nightshift.agents import Case, review, site_status
 from nightshift.desk import DeskError
 from nightshift.models import ModelError, ScriptedLlm
 from nightshift.sandbox import FAULTS
@@ -241,3 +241,13 @@ def test_gate_also_refuses_changes_to_a_healthy_site():
         proposal={"runbook_ids": ["RB-03"], "diagnosis": "", "evidence_ids": ["E1"], "actions": ["set_static_cache"]})
     review(case)
     assert case.verdict == "blocked"
+
+
+def test_missing_cache_counts_as_a_problem_even_when_pages_load(desk):
+    case = Case()
+    assert "not checked" in site_status(case)
+    case.record("probe_site", {}, desk.sandbox.probe())
+    assert "healthy now" in site_status(case)
+    desk.break_site("cache")
+    case.record("probe_site", {}, desk.sandbox.probe())
+    assert "BROKEN NOW" in site_status(case) and "/static/site.css: cache-control is no-store" in site_status(case)
