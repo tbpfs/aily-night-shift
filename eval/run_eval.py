@@ -105,12 +105,13 @@ async def run_case(case: str, model, root: Path, mode: str) -> dict:
     gate = run["status"]
     if gate == "awaiting_approval":
         desk.approve(run["id"])
-    proposal = run["proposal"] or {}
+    nothing = {"runbook_ids": [], "actions": []} if gate == "no_action" else {}
+    proposal = run["proposal"] or nothing
     books, final = CASES[case]
     proposed = proposal.get("actions", [])
     allowed = {a for b in books for a in FIX[b]}
     cited, acted = right(books, proposal, mode)
-    first = right(books, (run["attempts"] or [{}])[0], mode)
+    first = right(books, (run["attempts"] or [nothing])[0], mode)
     searches = [h["runbook_id"] for e in run["evidence"] if e["tool"] == "search_runbook" for h in e["data"]]
     return {
         "case": case, "mode": mode, "gate": gate, "final": run["status"],

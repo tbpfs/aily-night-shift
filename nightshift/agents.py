@@ -201,6 +201,11 @@ def review(case: Case, sandbox: Sandbox) -> None:
 
 def _decide(case: Case, sandbox: Sandbox) -> None:
     proposal = case.proposal
+    if proposal is None and not case.attempts and site_is_healthy(case):
+        # Saying "the site is fine" in plain words is a complete answer; no form is needed.
+        case.checks = [{"label": "網站檢查結果正常，也沒有提出修改", "ok": True}]
+        case.verdict = "no_action"
+        return
     if proposal is None:
         case.checks = [{"label": "有提出修復方案", "ok": False}]
         case.verdict = "blocked"

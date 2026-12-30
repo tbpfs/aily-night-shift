@@ -395,3 +395,11 @@ def test_every_action_is_described_and_implemented(desk):
     assert set(ACTIONS) == set(ACTION_HELP) == {a for actions in FIX.values() for a in actions}
     assert all(callable(getattr(desk.sandbox, a)) and not desk.sandbox.needs(a) for a in ACTIONS)
     assert set(MODES) == {"prompt", "full", "search", "agents"}
+
+
+@pytest.mark.parametrize("case, status", [("traffic", "no_action"), ("media", "blocked")])
+def test_no_form_is_needed_only_when_the_site_is_healthy(tmp_path, investigate, case, status):
+    desk = Desk(tmp_path / "s", OneAgent(model="one", calls=[("probe_site", {})], told=[]), "prompt")
+    desk.break_site(case)
+    investigate(desk)
+    assert desk.run["status"] == status and desk.run["proposal"] is None
