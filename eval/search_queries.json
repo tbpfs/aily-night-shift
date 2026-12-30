@@ -1,5 +1,5 @@
 {
-  "note": "One query per runbook, written in words that the runbook does not use where possible. Written before any search change was tried. Odd runbooks are for tuning, even runbooks are the final test and are scored once.",
+  "note": "One query per runbook, written in words that the runbook does not use where possible. Written before any search change was tried. Odd runbooks are for tuning, even runbooks are held out and must not be used to choose or change the search.",
   "queries": {
     "RB-01": "credentials file gone after nightly purge, back office returns 503",
     "RB-02": "picture not found 404, photo upload skipped during deploy",

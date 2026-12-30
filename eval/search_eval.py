@@ -37,6 +37,6 @@ if __name__ == "__main__":
         find = create_search()
         result = score(find)
     except ModelError as exc:
-        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
         raise SystemExit(str(exc))
     print(json.dumps({"search": search_name(find), **result}, ensure_ascii=False, indent=2))

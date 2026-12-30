@@ -60,7 +60,7 @@
 | 關鍵字（預設） | 11/20 | 11/20 | 7/20 |
 | 依意思（`nomic-embed-text-v1.5`） | **19/20** | **19/20** | 15/20 |
 
-- 也試過處理字尾變化，以及把兩種搜尋合併，都比單用「依意思」差，所以沒有採用。
+- 也試過處理字尾變化，以及把兩種搜尋合併。在調整用題目上都比單用「依意思」差，所以沒有採用。每題名次見[搜尋紀錄](eval/published/2026-12-30-search.json)。
 - 前面漏掉的「credentials file missing」，現在正確手冊排第 3 名。
 - **這只證明找得到手冊，還沒證明 AI 會答對更多題。** 要用真的模型重考才知道，所以預設仍是關鍵字。
 
@@ -135,7 +135,7 @@ python eval/run_eval.py
 python eval/search_eval.py
 ```
 
-要改用依意思搜尋，先在 LM Studio 載入嵌入模型，再把 `NIGHTSHIFT_EMBED_MODEL` 設成它的名稱。沒有設定就用關鍵字。
+要改用依意思搜尋，先在 LM Studio 載入 `nomic-embed-text-v1.5`，再把 `NIGHTSHIFT_EMBED_MODEL` 設成它的名稱。沒有設定就用關鍵字。
 
 改用本機模型的步驟見 [本機模型交接單](本機模型交接單.md)。
 

@@ -50,6 +50,13 @@ def test_the_desk_uses_the_chosen_search(tmp_path, investigate):
     assert calls and desk.run["search"] == "meaning (m)" and desk.run["status"] == "awaiting_approval"
 
 
+def test_designs_without_a_search_tool_do_not_claim_one(tmp_path, investigate):
+    desk = Desk(tmp_path / "s", create_model("scripted"), mode="full", search=MeaningSearch("m", transport=fake_server()))
+    desk.break_site("media")
+    investigate(desk)
+    assert desk.run["search"] is None
+
+
 def test_only_this_computer_is_accepted(monkeypatch):
     monkeypatch.delenv("NIGHTSHIFT_EMBED_MODEL", raising=False)
     assert create_search() is search and search_name(search) == "keyword"

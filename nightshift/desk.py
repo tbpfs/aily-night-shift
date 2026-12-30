@@ -71,7 +71,8 @@ class Desk:
         self.busy = True
         started = time.perf_counter()
         case = Case(mode=self.mode, lang=lang, search=self.search)
-        run = {"id": uuid.uuid4().hex, "status": "investigating", "lang": lang, "search": search_name(self.search), "events": []}
+        run = {"id": uuid.uuid4().hex, "status": "investigating", "lang": lang, "events": []}
+        run["search"] = search_name(self.search) if self.mode in ("search", "agents") else None
         self.run = run
         calls = tokens = peak = 0
         prompt_tokens = 0

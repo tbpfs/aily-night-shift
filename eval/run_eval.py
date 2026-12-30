@@ -162,7 +162,10 @@ async def main() -> int:
         print(exc)
         return 2
     is_ai = args.backend != "scripted"
-    out = ROOT / "eval/results" / (f"{args.backend}.json" if args.mode == "agents" else f"{args.backend}-{args.mode}.json")
+    used = search_name(find) if args.mode in ("search", "agents") else None
+    # A run with another search gets its own file, so it cannot overwrite the keyword results.
+    name = args.backend + ("" if args.mode == "agents" else f"-{args.mode}") + ("" if used in (None, "keyword") else "-meaning")
+    out = ROOT / "eval/results" / f"{name}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     started = datetime.now(timezone.utc).isoformat()
     rows, summary = [], {}
@@ -178,7 +181,7 @@ async def main() -> int:
                           "cause_named", "runbooks_found"):
                     known = [x[k] for x in rows if x[k] is not None]
                     summary[k] = f"{sum(known)}/{len(known)}"
-                out.write_text(json.dumps({"started_at": started, "backend": args.backend, "mode": args.mode, "search": search_name(find), "model": model.model,
+                out.write_text(json.dumps({"started_at": started, "backend": args.backend, "mode": args.mode, "search": used, "model": model.model,
                                            "is_ai": is_ai, "summary": summary, "rows": rows},
                                           ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False))

@@ -6,6 +6,7 @@ No agent has a tool that changes the site. `propose_repair` only records a propo
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
@@ -138,14 +139,16 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
             return {"error": "Unknown storage area."}
         return case.record("list_files", {"area": area}, sandbox.list_files(area))
 
-    def search_runbook(query: str) -> dict:
+    async def search_runbook(query: str) -> dict:
         """Search the maintenance runbooks with English keywords from the symptoms.
 
         Args:
             query: English keywords, such as "image 404 after release".
         """
+        # In a thread, so that a slow embedding model does not freeze the page.
+        books = await asyncio.to_thread(case.search, query)
         hits = [{"runbook_id": b.id, "title": b.title, "approved_actions": list(b.actions), "text": b.body}
-                for b in case.search(query)]
+                for b in books]
         return case.record("search_runbook", {"query": query}, hits)
 
     def propose_repair(runbook_ids: list[str], diagnosis: str, evidence_ids: list[str], actions: list[str]) -> dict:

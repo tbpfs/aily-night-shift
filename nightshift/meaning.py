@@ -40,10 +40,10 @@ class MeaningSearch:
                 res.raise_for_status()
                 rows = sorted(res.json()["data"], key=lambda row: row["index"])
                 vectors = [_unit(row["embedding"]) for row in rows]
+                if len(vectors) != len(texts):
+                    raise ValueError("missing vectors")
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise ModelError("手冊的語意搜尋模型沒有回應，請確認它已載入。") from exc
-        if len(vectors) != len(texts):
-            raise ModelError("手冊的語意搜尋模型沒有回應，請確認它已載入。")
         return vectors
 
     def __call__(self, query: str, top_k: int = 3) -> list[Runbook]:
