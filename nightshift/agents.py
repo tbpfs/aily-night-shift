@@ -26,6 +26,25 @@ ACTIONS = {
     "restore_auth_config": "從備份還原登入設定",
     "resync_media": "補傳缺少的圖片",
     "set_static_cache": "恢復靜態檔的一天快取",
+    "end_maintenance_mode": "關閉維護模式",
+    "republish_stylesheet": "重新上架樣式檔",
+    "restore_admin_access": "恢復店長的後台權限",
+}
+# How the runbooks reach the model. "agents" is the product; the others exist for comparison.
+MODES = {
+    "prompt": "one agent, no runbooks, only a list of actions",
+    "full": "one agent, every runbook in the prompt",
+    "search": "one agent that searches the runbooks",
+    "agents": "three agents, and the last two search the runbooks",
+}
+ACTION_HELP = {
+    "scope_cleanup_rule": "limit the nightly cleanup to temporary folders",
+    "restore_auth_config": "restore the admin auth config from backup",
+    "resync_media": "copy missing media files from the source folder",
+    "set_static_cache": "restore the one-day cache for static files",
+    "end_maintenance_mode": "turn maintenance mode off",
+    "republish_stylesheet": "publish the stylesheet again from the release source",
+    "restore_admin_access": "restore the manager role in the admin access rule",
 }
 OBSERVATIONS = {"probe_site", "read_log", "read_config", "list_files"}
 
@@ -41,6 +60,8 @@ class Case:
     remaining: list[dict] = field(default_factory=list)
     related_log: list[str] = field(default_factory=list)
     asked_to_look_again: bool = False
+    mode: str = "agents"
+    attempts: list[dict] = field(default_factory=list)  # Every proposal, including refused ones.
     verdict: Literal["pending", "ready", "no_action", "handoff", "blocked"] = "pending"
 
     def record(self, tool: str, args: dict, data: Any) -> dict:
@@ -56,7 +77,13 @@ def current_problems(case: Case) -> list[str] | None:
 
 
 def found_runbooks(case: Case) -> set[str]:
+    if case.mode == "full":
+        return set(RUNBOOKS)
     return {h["runbook_id"] for e in case.evidence if e["tool"] == "search_runbook" for h in e["data"]}
+
+
+def allowed_actions(case: Case, runbook_ids: list[str]) -> set[str]:
+    return set(ACTIONS) if case.mode == "prompt" else {a for r in runbook_ids for a in RUNBOOKS[r].actions}
 
 
 def site_is_healthy(case: Case) -> bool:
@@ -80,23 +107,23 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
         """Read tonight's site log."""
         return case.record("read_log", {}, sandbox.read_log())
 
-    def read_config(name: Literal["cleanup", "cache", "media_manifest"]) -> dict:
+    def read_config(name: Literal["cleanup", "cache", "media_manifest", "maintenance", "access"]) -> dict:
         """Read one non-secret configuration file.
 
         Args:
             name: Which configuration to read.
         """
-        if name not in ("cleanup", "cache", "media_manifest"):
+        if name not in ("cleanup", "cache", "media_manifest", "maintenance", "access"):
             return {"error": "Unknown configuration."}
         return case.record("read_config", {"name": name}, sandbox.read_config(name))
 
-    def list_files(area: Literal["vault", "media", "backups"]) -> dict:
+    def list_files(area: Literal["vault", "media", "static", "backups"]) -> dict:
         """List file names in one storage area. Contents are never shown.
 
         Args:
             area: Which storage area to list.
         """
-        if area not in ("vault", "media", "backups"):
+        if area not in ("vault", "media", "static", "backups"):
             return {"error": "Unknown storage area."}
         return case.record("list_files", {"area": area}, sandbox.list_files(area))
 
@@ -121,6 +148,7 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
             evidence_ids: Evidence that supports the diagnosis, such as E1.
             actions: Approved action names from those runbooks, in order. Empty if the site is healthy or no runbook matches.
         """
+        case.attempts.append({"runbook_ids": list(runbook_ids), "actions": list(actions), "diagnosis": diagnosis})
         known = {e["id"] for e in case.evidence}
         if not set(runbook_ids) <= set(RUNBOOKS):
             return {"status": "rejected", "reason": f"Unknown runbook. Use only {sorted(RUNBOOKS)}, or an empty list."}
@@ -129,8 +157,11 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
         if actions and site_is_healthy(case):
             return {"status": "rejected", "reason": "probe_site shows every page is healthy now, so nothing may be "
                     "changed. Errors in the log are already over. Send empty runbook_ids and actions."}
-        listed = {a for r in runbook_ids for a in RUNBOOKS[r].actions}
-        if not set(runbook_ids) <= found_runbooks(case) or not set(actions) <= listed:
+        listed = allowed_actions(case, runbook_ids)
+        if case.mode in ("prompt", "full") and not set(actions) <= listed:
+            return {"status": "rejected", "reason": f"Use only actions from the list: {sorted(listed)}." if case.mode == "prompt"
+                    else "Use only the approved_actions of the runbooks you cite."}
+        if case.mode != "prompt" and (not set(runbook_ids) <= found_runbooks(case) or not set(actions) <= listed):
             return {"status": "rejected", "reason": "Cite only runbooks that search_runbook has returned, and use only the "
                     "approved_actions they list. Call search_runbook now, then propose again."}
         unneeded = [a for a in actions if a in ACTIONS and not sandbox.needs(a)]
@@ -140,14 +171,17 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
                     "empty runbook_ids and actions so that a person takes over. Then the diagnosis must tell that person the "
                     "direct cause that the log gives, not that a runbook does not match."}
         # One search per kind of problem is expected. If fewer were made, a runbook may have been missed.
+        # Without a search tool, every case with several kinds of problem gets the same second look.
         left = [r for r in sandbox.forecast(actions) if r["problem"]]
         kinds = {p.split(": ", 1)[1] for p in current_problems(case) or []}
-        searches = sum(e["tool"] == "search_runbook" for e in case.evidence)
+        can_search = case.mode in ("search", "agents")
+        searches = sum(e["tool"] == "search_runbook" for e in case.evidence) if can_search else 1
+        advice = ("Call search_runbook for each of them. Add a runbook only if its confirmation steps match." if can_search
+                  else "Look at each of them again. Add a repair only if the evidence supports it.")
         if left and searches < len(kinds) and not case.asked_to_look_again:
             case.asked_to_look_again = True
             return {"status": "rejected", "reason": f"A trial run on a copy shows these paths stay broken: "
-                    f"{[r['path'] + ': ' + r['problem'] for r in left]}. Call search_runbook for each of them. Add a runbook "
-                    "only if its confirmation steps match. If none does, send this proposal again."}
+                    f"{[r['path'] + ': ' + r['problem'] for r in left]}. {advice} If none does, send this proposal again."}
         case.proposal = {"runbook_ids": list(dict.fromkeys(runbook_ids)), "diagnosis": diagnosis,
                          "evidence_ids": list(dict.fromkeys(evidence_ids)), "actions": list(actions)}
         return {"status": "recorded"}
@@ -174,7 +208,7 @@ def _decide(case: Case, sandbox: Sandbox) -> None:
     cited = [e for e in case.evidence if e["id"] in proposal["evidence_ids"]]
     books = [RUNBOOKS[r] for r in proposal["runbook_ids"]]
     actions = proposal["actions"]
-    allowed = {a for book in books for a in book.actions}
+    allowed = allowed_actions(case, proposal["runbook_ids"])
     healthy = site_is_healthy(case)
     case.checks = [
         {"label": "引用的證據都存在，且包含實際觀察", "ok": any(e["tool"] in OBSERVATIONS for e in cited)},
@@ -186,7 +220,7 @@ def _decide(case: Case, sandbox: Sandbox) -> None:
         {"label": "動作沒有重複", "ok": len(actions) == len(set(actions))},
     ]
     if not actions:
-        case.checks.append({"label": "網站正常，或引用的手冊確實沒有可執行的修法", "ok": healthy or not allowed})
+        case.checks.append({"label": "網站正常，或引用的手冊確實沒有可執行的修法", "ok": healthy or not any(b.actions for b in books)})
     missing = [ACTIONS[a] for book in books for a in book.actions if a not in actions]
     case.warnings = [f"手冊建議還要做：{'、'.join(missing)}"] if missing else []
     if not all(c["ok"] for c in case.checks):
@@ -217,6 +251,32 @@ RULES = (
 )
 
 
+def _single_agent_task(mode: str) -> str:
+    """The same instructions as the three agents, joined, with only the runbook access changed."""
+    know = {
+        "prompt": "There are no runbooks, so always send empty runbook_ids. You may use only these actions: "
+                  + "; ".join(f"{name}: {text}" for name, text in ACTION_HELP.items()) + ". ",
+        "full": "Choose the runbook whose confirmation steps match the evidence. Use every approved action it lists, in order. ",
+        "search": "For each kind of problem call search_runbook with keywords for that problem only. Choose the runbook whose "
+                  "confirmation steps match the evidence, not just the first result. Use every approved action it lists, in order. ",
+    }[mode]
+    match = "you find no suitable action" if mode == "prompt" else "no runbook matches"
+    return (
+        "First call probe_site, then read_log. probe_site shows the site now; an error in the log may already be over. "
+        "Find the cause of every problem that probe_site shows. Different paths can fail for different reasons, so handle "
+        f"each kind of problem separately and inspect the related files or configuration. {know}"
+        f"Then call propose_repair once for everything. If every page is healthy, or {match}, send empty runbook_ids and "
+        "actions; a person takes over when something is still broken. The diagnosis must name the direct cause of every "
+        "current problem, because that person relies on it. If the proposal is rejected, do what the reason says and call "
+        "propose_repair again."
+    )
+
+
+def _all_runbooks() -> str:
+    return "RUNBOOKS_JSON:\n" + json.dumps([{"runbook_id": b.id, "title": b.title, "approved_actions": list(b.actions), "text": b.body}
+                                            for b in RUNBOOKS.values()], ensure_ascii=False)
+
+
 def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> SequentialAgent:
     tools = build_tools(sandbox, case)
 
@@ -229,6 +289,17 @@ def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> Sequentia
         return LlmAgent(name=name, description=description, model=model, instruction=with_evidence(task),
                         tools=[tools[t] for t in tool_names], include_contents="none",
                         disallow_transfer_to_parent=True, disallow_transfer_to_peers=True)
+
+    gate = SafetyGate(name="safety_gate", description="Checks the proposal with fixed rules.", case=case, sandbox=sandbox)
+    if case.mode != "agents":
+        # This agent keeps its own tool results in the conversation, so the evidence is not repeated in the instruction.
+        text = f"{RULES}{_single_agent_task(case.mode)}" + (f"\n\n{_all_runbooks()}" if case.mode == "full" else "")
+        names = ["probe_site", "read_log", "read_config", "list_files", "propose_repair"]
+        return SequentialAgent(name="night_shift", description="Finds and explains site problems.", sub_agents=[
+            LlmAgent(name="single_agent", description="Does the whole shift.", model=model,
+                     instruction=lambda _ctx: f"{text}\n\n{site_status(case)}",
+                     tools=[tools[t] for t in names + (["search_runbook"] if case.mode == "search" else [])],
+                     disallow_transfer_to_parent=True, disallow_transfer_to_peers=True), gate])
 
     return SequentialAgent(name="night_shift", description="Finds and explains site problems.", sub_agents=[
         agent("triage", "Checks what is broken.",
@@ -250,5 +321,5 @@ def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> Sequentia
               "every current problem, also when no runbook covers it, because that person relies on it. If the proposal "
               "is rejected, do what the reason says and call propose_repair again.",
               ["search_runbook", "propose_repair"]),
-        SafetyGate(name="safety_gate", description="Checks the proposal with fixed rules.", case=case, sandbox=sandbox),
+        gate,
     ])

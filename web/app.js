@@ -1,7 +1,7 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const AGENTS = { triage: "分診", investigator: "調查", repair_planner: "修復", safety_gate: "安全" };
-const FILES = { vault: "登入設定的資料夾", media: "圖片資料夾", backups: "備份資料夾", cleanup: "清理規則", cache: "快取設定", media_manifest: "圖片清單" };
+const AGENTS = { triage: "分診", investigator: "調查", repair_planner: "修復", safety_gate: "安全", single_agent: "值班" };
+const FILES = { vault: "登入設定的資料夾", media: "圖片資料夾", backups: "備份資料夾", cleanup: "清理規則", cache: "快取設定", media_manifest: "圖片清單", static: "樣式檔資料夾", maintenance: "維護模式設定", access: "後台權限設定" };
 const TOOLS = {
   probe_site: () => "檢查網站每個頁面",
   read_log: () => "讀今晚的網站紀錄",

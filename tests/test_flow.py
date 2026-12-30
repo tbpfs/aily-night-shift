@@ -6,7 +6,8 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
 from eval.run_eval import CASES, CAUSES, FIX
-from nightshift.agents import Case, review, site_status
+from nightshift.agents import ACTION_HELP, ACTIONS, MODES, Case, review, site_status
+from nightshift.desk import Desk
 from nightshift.desk import DeskError
 from nightshift.models import ModelError, ScriptedLlm
 from nightshift.sandbox import FAULTS
@@ -176,12 +177,12 @@ def test_closing_the_stream_releases_the_desk(desk):
     json.dumps(desk.state())
 
 
-@pytest.mark.parametrize("books, status", [([], "handoff"), (["RB-06"], "handoff"), (["RB-05"], "blocked")])
+@pytest.mark.parametrize("books, status", [([], "handoff"), (["RB-11"], "handoff"), (["RB-05"], "blocked")])
 def test_no_available_fix_goes_to_a_person(desk, investigate, books, status):
     desk.model = Proposer(model="handoff", override={"runbook_ids": books, "actions": []})
     desk.break_site("unknown_db")
     investigate(desk)
-    # The search returns RB-06, which has no actions. It never returns RB-05, so citing that is refused.
+    # The search returns RB-11, which has no actions. It never returns RB-05, so citing that is refused.
     assert desk.run["status"] == status
     with pytest.raises(DeskError):
         desk.approve(desk.run["id"])
@@ -348,3 +349,49 @@ def test_missed_problem_is_sent_back_once_and_can_be_corrected(desk, investigate
     assert sum("stay broken" in e["data"].get("reason", "") for e in events if e["kind"] == "result") == 1
     assert desk.run["status"] == "awaiting_approval" and desk.run["remaining"] == []
     assert desk.approve(desk.run["id"])["status"] == "resolved"
+
+
+class OneAgent(ScriptedLlm):
+    """Plays a fixed list of tool calls for the single-agent modes and keeps what it was told."""
+
+    calls: list
+    told: list = []
+
+    async def generate_content_async(self, llm_request, stream=False):
+        self.told.append((str(llm_request.config.system_instruction), set(llm_request.tools_dict)))
+        done = sum(1 for c in llm_request.contents for p in c.parts or [] if p.function_response)
+        part = types.Part(text="ok")
+        if done < len(self.calls):
+            name, args = self.calls[done]
+            part = types.Part(function_call=types.FunctionCall(name=name, args=args))
+        yield LlmResponse(content=types.Content(role="model", parts=[part]))
+
+
+def fix_media(books):
+    return ("propose_repair", {"runbook_ids": books, "diagnosis": "x", "evidence_ids": ["E1"], "actions": ["resync_media"]})
+
+
+@pytest.mark.parametrize("mode, calls, status", [
+    ("prompt", [fix_media([])], "awaiting_approval"),
+    ("full", [fix_media(["RB-02"])], "awaiting_approval"),
+    ("full", [fix_media(["RB-03"])], "blocked"),
+    ("search", [("search_runbook", {"query": "image 404 after release"}), fix_media(["RB-02"])], "awaiting_approval"),
+    ("search", [fix_media(["RB-02"])], "blocked"),
+])
+def test_single_agent_modes_share_the_same_gate(tmp_path, investigate, mode, calls, status):
+    model = OneAgent(model="one", calls=[("probe_site", {}), *calls], told=[])
+    desk = Desk(tmp_path / "s", model, mode)
+    desk.break_site("media")
+    investigate(desk)
+    assert desk.run["status"] == status and len(desk.run["attempts"]) == 1
+    text, tools = model.told[-1]
+    assert ("RB-40" in text) == (mode == "full") and ("search_runbook" in tools) == (mode == "search")
+    assert "BROKEN NOW: /media/hero.svg" in text
+    if status == "awaiting_approval":
+        assert desk.approve(desk.run["id"])["status"] == "resolved"
+
+
+def test_every_action_is_described_and_implemented(desk):
+    assert set(ACTIONS) == set(ACTION_HELP) == {a for actions in FIX.values() for a in actions}
+    assert all(callable(getattr(desk.sandbox, a)) and not desk.sandbox.needs(a) for a in ACTIONS)
+    assert set(MODES) == {"prompt", "full", "search", "agents"}

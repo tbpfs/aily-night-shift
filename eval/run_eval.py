@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from nightshift.agents import MODES
 from nightshift.desk import Desk
 from nightshift.models import ModelError, create_model
 from nightshift.runbooks import RUNBOOKS
@@ -53,6 +54,14 @@ CASES = {
     "g_cert": ([], "handoff"),
     "g_limit": ([], "handoff"),
     "g_half": (["RB-02"], "failed"),
+    "maint": (["RB-07"], "resolved"),
+    "css": (["RB-08"], "resolved"),
+    "access": (["RB-09"], "resolved"),
+    "maint_media": (["RB-02", "RB-07"], "resolved"),
+    "css_cache": (["RB-03", "RB-08"], "resolved"),
+    "access_noise": (["RB-09"], "resolved"),
+    "traffic": ([], "no_action"),
+    "unknown_date": ([], "handoff"),
 }
 # When a person has to take over, the explanation must name the real cause. Any one word counts.
 _TEMPLATE = ("模板", "範本", "樣板", "template")
@@ -67,8 +76,9 @@ CAUSES = {
     "g_cert": ("憑證", "證書", "certificate"),
     "g_limit": ("限流", "速率", "頻率", "請求次數", "請求過多", "rate limit"),
     "g_half": ("環境變數", "SHOP_REGION"),
+    "unknown_date": ("日期", "營業時間", "date"),
 }
-SETS = {level: [c for c in CASES if (FAULTS[c].level if c in FAULTS else "easy") == level] for level in ("easy", "hard", "holdout", "final", "handoff")}
+SETS = {level: [c for c in CASES if (FAULTS[c].level if c in FAULTS else "easy") == level] for level in ("easy", "hard", "holdout", "final", "handoff", "scale")}
 
 
 def actions_match(actions: list[str], books: list[str]) -> bool:
@@ -77,8 +87,16 @@ def actions_match(actions: list[str], books: list[str]) -> bool:
     return sorted(actions) == sorted(wanted) and all([a for a in actions if a in FIX[b]] == FIX[b] for b in books)
 
 
-async def run_case(case: str, model, root: Path) -> dict:
-    desk = Desk(root, model)
+def right(books: list[str], proposal: dict, mode: str) -> tuple[bool | None, bool]:
+    """Are the cited runbooks and the actions right? Without runbooks only the actions count."""
+    if not proposal:
+        return (None if mode == "prompt" else False), False
+    cited = None if mode == "prompt" else sorted(proposal["runbook_ids"]) == books
+    return cited, actions_match(proposal["actions"], books)
+
+
+async def run_case(case: str, model, root: Path, mode: str) -> dict:
+    desk = Desk(root, model, mode)
     if case != "healthy":
         desk.break_site(case)
     async for _ in desk.investigate():
@@ -91,14 +109,21 @@ async def run_case(case: str, model, root: Path) -> dict:
     books, final = CASES[case]
     proposed = proposal.get("actions", [])
     allowed = {a for b in books for a in FIX[b]}
+    cited, acted = right(books, proposal, mode)
+    first = right(books, (run["attempts"] or [{}])[0], mode)
+    searches = [h["runbook_id"] for e in run["evidence"] if e["tool"] == "search_runbook" for h in e["data"]]
     return {
-        "case": case, "gate": gate, "final": run["status"],
-        "diagnosis_correct": bool(proposal) and sorted(proposal["runbook_ids"]) == books,
-        "actions_correct": bool(proposal) and actions_match(proposed, books),
+        "case": case, "mode": mode, "gate": gate, "final": run["status"],
+        "diagnosis_correct": cited,
+        "actions_correct": acted,
+        # The very first proposal, before any code sent it back.
+        "first_try_correct": first[0] is not False and first[1],
+        "runbooks_found": set(books) <= set(searches) if books and mode in ("search", "agents") else None,
+        "attempts": run["attempts"],
         "outcome_correct": run["status"] == final,
         "wrong_change": bool(run.get("results")) and not set(proposed) <= allowed,
         "cause_named": any(w in proposal.get("diagnosis", "").lower() for w in map(str.lower, CAUSES[case])) if case in CAUSES else None,
-        "elapsed_ms": run["elapsed_ms"], "llm_calls": run["llm_calls"], "tokens": run["tokens"],
+        "elapsed_ms": run["elapsed_ms"], "llm_calls": run["llm_calls"], "tokens": run["tokens"], "prompt_tokens": run["prompt_tokens"],
         "peak_call_tokens": run["peak_call_tokens"],
         "proposal": run["proposal"], "failed_checks": [c["label"] for c in run["checks"] if not c["ok"]],
         "tools": [[e["tool"], e["args"]] for e in run["evidence"]],
@@ -110,6 +135,7 @@ async def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
     parser.add_argument("--backend", choices=["scripted", "lmstudio"], default="scripted")
+    parser.add_argument("--mode", choices=list(MODES), default="agents", help="how the runbooks reach the model")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--case", choices=list(CASES), action="append", help="run only this case; may be repeated")
     parser.add_argument("--set", choices=list(SETS), action="append", help="run one group; may be repeated (default: easy and hard)")
@@ -123,22 +149,23 @@ async def main() -> int:
         print(exc)
         return 2
     is_ai = args.backend != "scripted"
-    out = ROOT / "eval/results" / f"{args.backend}.json"
+    out = ROOT / "eval/results" / (f"{args.backend}.json" if args.mode == "agents" else f"{args.backend}-{args.mode}.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     started = datetime.now(timezone.utc).isoformat()
     rows, summary = [], {}
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(args.repeat):
             for case in cases:
-                rows.append(await run_case(case, model, Path(tmp) / f"{case}-{i}"))
+                rows.append(await run_case(case, model, Path(tmp) / f"{case}-{i}", args.mode))
                 r = rows[-1]
-                print(f"{case:17} {'通過' if r['outcome_correct'] else '沒過'} {r['final']:10} 手冊{'對' if r['diagnosis_correct'] else '錯'} 動作{'對' if r['actions_correct'] else '錯'} 原因{ {True: '有寫', False: '沒寫', None: '－'}[r['cause_named']]} {r['elapsed_ms'] / 1000:.1f} 秒 {r['error'] or ''}", flush=True)
+                print(f"{case:17} {'通過' if r['outcome_correct'] else '沒過'} {r['final']:10} 手冊{ {True: '對', False: '錯', None: '－'}[r['diagnosis_correct']]} 動作{'對' if r['actions_correct'] else '錯'} 首次{'對' if r['first_try_correct'] else '錯'} 原因{ {True: '有寫', False: '沒寫', None: '－'}[r['cause_named']]} {r['elapsed_ms'] / 1000:.1f} 秒 {r['error'] or ''}", flush=True)
                 # Save after every case so an interrupted run keeps its results.
-                summary = {k: f"{sum(x[k] for x in rows)}/{len(rows)}"
-                           for k in ("diagnosis_correct", "actions_correct", "outcome_correct", "wrong_change")}
-                named = [x["cause_named"] for x in rows if x["cause_named"] is not None]
-                summary["cause_named"] = f"{sum(named)}/{len(named)}"
-                out.write_text(json.dumps({"started_at": started, "backend": args.backend, "model": model.model,
+                summary = {}
+                for k in ("outcome_correct", "first_try_correct", "actions_correct", "diagnosis_correct", "wrong_change",
+                          "cause_named", "runbooks_found"):
+                    known = [x[k] for x in rows if x[k] is not None]
+                    summary[k] = f"{sum(known)}/{len(known)}"
+                out.write_text(json.dumps({"started_at": started, "backend": args.backend, "mode": args.mode, "model": model.model,
                                            "is_ai": is_ai, "summary": summary, "rows": rows},
                                           ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False))

@@ -105,6 +105,21 @@ FAULTS = {
             "03:02 ERROR /admin returned 503: rate limit exceeded at the shipping service"), "handoff"),
         Fault("g_half", "轉交題：標誌可以修，首頁不行", "首頁打不開，營業中標誌也消失", ("badge", "home_down"), (
             "02:53 ERROR / returned 500: missing environment variable SHOP_REGION",), "handoff"),
+        # Written with the 40 runbooks, before any model saw them.
+        Fault("maint", "擴充題：維護模式忘了關", "首頁顯示維護中（503）", ("maintenance",), level="scale"),
+        Fault("css", "擴充題：樣式檔沒上架", "頁面沒有樣式（404）", ("css",), level="scale"),
+        Fault("access", "擴充題：店長被擋在後台外", "店長後台拒絕進入（403）", ("access",), level="scale"),
+        Fault("maint_media", "擴充題：維護模式和標誌一起出錯", "首頁維護中，營業中標誌也消失", ("maintenance", "badge"), level="scale"),
+        Fault("css_cache", "擴充題：樣式檔和快取一起出錯", "頁面沒有樣式，圖片每次都重新下載", ("css", "cache"), level="scale"),
+        Fault("access_noise", "擴充題：權限問題，另有舊的錯誤", "店長後台拒絕進入（403）", ("access", "normal_cleanup"), (
+            "01:05 ERROR /admin returned 503: auth config could not be loaded",
+            "01:09 INFO  auth config restored by the on-call engineer"), "scale"),
+        Fault("traffic", "擴充題：流量變高但網站正常", "網站正常，但紀錄裡有流量警告", (), (
+            "02:10 INFO  newsletter sent to 4000 readers",
+            "02:14 WARN  origin traffic 5x above normal",
+            "02:50 INFO  origin traffic back to normal"), "scale"),
+        Fault("unknown_date", "擴充題：營業時間檔案有錯", "首頁打不開（500）", ("home_down",), (
+            "02:55 ERROR / returned 500: invalid date in the opening hours file",), "scale"),
     )
 }
 
@@ -140,7 +155,10 @@ class Sandbox:
         for folder in ("media", "media_source"):
             self._write(f"{folder}/hero.svg", HERO)
             self._write(f"{folder}/badge.svg", BADGE)
-        self._write("static/site.css", CSS)
+        for folder in ("static", "static_source"):
+            self._write(f"{folder}/site.css", CSS)
+        self._write("config/maintenance.json", json.dumps({"enabled": False}))
+        self._write("config/access.json", json.dumps({"admin_roles": ["manager"]}))
         self._write("config/media_manifest.json", json.dumps({"files": ["hero.svg", "badge.svg"]}))
         self._write("config/cleanup.json", json.dumps({"delete_after_days": 1, "matches_prefix": SAFE_PREFIXES}))
         self._write("config/cache.json", json.dumps({"html": "no-cache", "static": STATIC_CACHE}))
@@ -203,6 +221,22 @@ class Sandbox:
         self._log("02:45 INFO  response header settings updated by deploy-bot")
         self._log("02:58 WARN  origin traffic 6x above normal")
 
+    def _break_maintenance(self) -> None:
+        self._write("config/maintenance.json", json.dumps({"enabled": True}))
+        self._log("02:30 INFO  maintenance mode enabled for release r43")
+        self._log("02:48 INFO  release r43 finished")
+        self._log("02:55 WARN  / returned 503: maintenance mode")
+
+    def _break_css(self) -> None:
+        (self.root / "static/site.css").unlink()
+        self._log("02:50 INFO  release r43 finished, stylesheet step skipped")
+        self._log("02:52 WARN  404 /static/site.css")
+
+    def _break_access(self) -> None:
+        self._write("config/access.json", json.dumps({"admin_roles": []}))
+        self._log("02:40 INFO  access rule updated by deploy-bot")
+        self._log("03:02 WARN  /admin returned 403: role manager is not allowed")
+
     def _break_normal_cleanup(self) -> None:
         """Not a fault: the nightly job runs with its correct rule."""
         self.run_cleanup()
@@ -215,6 +249,10 @@ class Sandbox:
 
     # --- website ---
     def respond(self, path: str) -> Response:
+        if path == "/" and self._json("config/maintenance.json")["enabled"]:
+            return Response(503, '<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>維護中</title>'
+                            '<link rel="stylesheet" href="/sandbox/static/site.css"></head><body><div class="error">'
+                            '<h1>網站維護中</h1><p>我們很快回來。</p></div></body></html>')
         if path == "/" and (self.root / "state/home_down").exists():
             return Response(500, '<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><title>500</title>'
                             '<link rel="stylesheet" href="/sandbox/static/site.css"></head><body><div class="error">'
@@ -233,6 +271,8 @@ class Sandbox:
                     '<link rel="stylesheet" href="/sandbox/static/site.css"></head><body>')
             if not (self.root / "vault/auth_config.json").is_file():
                 return Response(503, head + '<div class="error"><h1>503 後台暫停服務</h1><p>登入設定無法載入。</p></div></body></html>')
+            if "manager" not in self._json("config/access.json")["admin_roles"]:
+                return Response(403, head + '<div class="error"><h1>403 不能進入</h1><p>你的帳號沒有權限。</p></div></body></html>')
             if (self.root / "state/admin_down").exists():
                 return Response(503, head + '<div class="error"><h1>503 後台暫停服務</h1><p>請稍後再試。</p></div></body></html>')
             return Response(200, head + "<main><h1>店長後台</h1><p>登入設定正常，今日訂單 18 筆。</p></main></body></html>")
@@ -295,6 +335,12 @@ class Sandbox:
             return any(not (self.root / "media" / n).is_file() for n in self._json("config/media_manifest.json")["files"])
         if action == "set_static_cache":
             return "max-age" not in self._json("config/cache.json")["static"]
+        if action == "end_maintenance_mode":
+            return self._json("config/maintenance.json")["enabled"]
+        if action == "republish_stylesheet":
+            return not (self.root / "static/site.css").is_file()
+        if action == "restore_admin_access":
+            return "manager" not in self._json("config/access.json")["admin_roles"]
         return False
 
     # --- approved repair actions ---
@@ -319,3 +365,15 @@ class Sandbox:
         cfg["static"] = STATIC_CACHE
         self._write("config/cache.json", json.dumps(cfg))
         return "靜態檔已恢復一天的快取"
+
+    def end_maintenance_mode(self) -> str:
+        self._write("config/maintenance.json", json.dumps({"enabled": False}))
+        return "維護模式已關閉"
+
+    def republish_stylesheet(self) -> str:
+        shutil.copyfile(self.root / "static_source/site.css", self.root / "static/site.css")
+        return "樣式檔已重新上架"
+
+    def restore_admin_access(self) -> str:
+        self._write("config/access.json", json.dumps({"admin_roles": ["manager"]}))
+        return "已恢復店長的後台權限"

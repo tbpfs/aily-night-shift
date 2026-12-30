@@ -74,7 +74,16 @@ class ScriptedLlm(BaseLlm):
         probe = next((e["data"] for e in evidence if e["tool"] == "probe_site"), [])
         problem = next((row for row in probe if row["problem"]), None)
         path = problem["path"] if problem else ""
-        if path == "/admin":
+        if path == "/" and problem["status"] == 503:
+            looks = [_call("read_config", name="maintenance")]
+            query = "home page 503 maintenance mode after release"
+        elif path == "/admin" and problem["status"] == 403:
+            looks = [_call("read_config", name="access")]
+            query = "admin 403 access rule manager role"
+        elif path.startswith("/static/") and problem["status"] == 404:
+            looks = [_call("list_files", area="static")]
+            query = "stylesheet css 404 missing after release"
+        elif path == "/admin":
             looks = [_call("list_files", area="vault"), _call("read_config", name="cleanup")]
             query = "protected page 503 auth config missing after cleanup"
         elif path and problem["status"] == 404:

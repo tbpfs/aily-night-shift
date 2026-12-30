@@ -13,7 +13,7 @@ from google.adk.models.base_llm import BaseLlm
 from google.adk.runners import InMemoryRunner
 from google.genai import types
 
-from nightshift.agents import ACTIONS, Case, build_night_shift
+from nightshift.agents import ACTIONS, MODES, Case, build_night_shift
 from nightshift.models import ModelError, ScriptedLlm
 from nightshift.sandbox import FAULTS, Sandbox
 
@@ -26,7 +26,10 @@ class DeskError(RuntimeError):
 
 
 class Desk:
-    def __init__(self, root: Path, model: BaseLlm) -> None:
+    def __init__(self, root: Path, model: BaseLlm, mode: str = "agents") -> None:
+        if mode not in MODES:
+            raise ValueError(f"unknown mode: {mode}")
+        self.mode = mode
         self.sandbox = Sandbox(root)
         self.model = model
         self.busy = False
@@ -61,10 +64,11 @@ class Desk:
         self._idle()
         self.busy = True
         started = time.perf_counter()
-        case = Case()
+        case = Case(mode=self.mode)
         run = {"id": uuid.uuid4().hex, "status": "investigating", "events": []}
         self.run = run
         calls = tokens = peak = 0
+        prompt_tokens = 0
         reported_tokens = False
 
         def emit(kind: str, **data: object) -> dict:
@@ -86,6 +90,7 @@ class Desk:
                 if event.usage_metadata and event.usage_metadata.total_token_count is not None:
                     reported_tokens = True
                     tokens += event.usage_metadata.total_token_count
+                    prompt_tokens += event.usage_metadata.prompt_token_count or 0
                     peak = max(peak, event.usage_metadata.total_token_count)
                 for part in (event.content.parts if event.content else None) or []:
                     if part.function_call:
@@ -108,9 +113,10 @@ class Desk:
                 run["status"] = "error"
             run.update(
                 proposal=case.proposal, checks=case.checks, warnings=case.warnings, evidence=case.evidence,
-                remaining=case.remaining, related_log=case.related_log,
+                remaining=case.remaining, related_log=case.related_log, attempts=case.attempts,
                 action_labels=[ACTIONS.get(a, a) for a in (case.proposal or {}).get("actions", [])],
                 revision=self.sandbox.revision, llm_calls=calls, tokens=tokens if reported_tokens else None,
+                prompt_tokens=prompt_tokens if reported_tokens else None,
                 peak_call_tokens=peak if reported_tokens else None,
                 elapsed_ms=round((time.perf_counter() - started) * 1000), model=self.model.model, is_ai=self.is_ai,
             )
