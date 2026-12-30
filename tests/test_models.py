@@ -62,7 +62,7 @@ def test_lmstudio_protocol_through_the_real_runner(desk, investigate):
             msg = [call("list_files", {"area": "media"}), call("search_runbook", {"query": "image 404 release"}),
                    {"content": "漏傳圖片"}][done]
         else:
-            msg = call("propose_repair", {"runbook_id": "RB-02", "diagnosis": "漏傳圖片", "evidence_ids": ["E1", "E3"],
+            msg = call("propose_repair", {"runbook_ids": ["RB-02"], "diagnosis": "漏傳圖片", "evidence_ids": ["E1", "E3"],
                                           "actions": ["resync_media"]}) if not done else {"content": "已提案"}
         return httpx.Response(200, json={"choices": [{"message": msg}], "usage": {
             "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}})

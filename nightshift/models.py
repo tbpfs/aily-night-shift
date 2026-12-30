@@ -95,9 +95,9 @@ class ScriptedLlm(BaseLlm):
         ids = [e["id"] for e in evidence]
         books = next((e["data"] for e in evidence if e["tool"] == "search_runbook"), [])
         if not problem or not books:
-            return [_call("propose_repair", runbook_id="NONE", diagnosis="網站目前正常，不需要修復。", evidence_ids=ids, actions=[])]
+            return [_call("propose_repair", runbook_ids=[], diagnosis="網站目前正常，不需要修復。", evidence_ids=ids, actions=[])]
         return [_call(
-            "propose_repair", runbook_id=books[0]["runbook_id"], evidence_ids=ids, actions=books[0]["approved_actions"],
+            "propose_repair", runbook_ids=[books[0]["runbook_id"]], evidence_ids=ids, actions=books[0]["approved_actions"],
             diagnosis=f"{path} 出現異常（{problem['problem']}），符合手冊 {books[0]['runbook_id']}。",
         )]
 

@@ -12,7 +12,7 @@ const TOOLS = {
 };
 const PAGES = { "/": "首頁", "/admin": "店長後台", "/static/site.css": "樣式檔", "/media/hero.svg": "首頁主圖", "/media/badge.svg": "營業中標誌" };
 const TITLES = {
-  awaiting_approval: "等你核准", no_action: "網站正常，不用修", blocked: "安全檢查沒過，請真人接手", rejected: "你退回了這個方案",
+  awaiting_approval: "等你核准", no_action: "網站正常，不用修", handoff: "手冊沒有對應的修法，請真人處理", blocked: "安全檢查沒過，請真人接手", rejected: "你退回了這個方案",
   resolved: "修好了", failed: "動作已執行，但網站還沒恢復", error: "調查沒有完成", stale: "方案已過期，請重新調查",
 };
 let state;
@@ -43,7 +43,8 @@ function renderSite() {
     tr.append(el("td", PAGES[row.path] || row.path), el("td", problemText(row), row.problem ? "bad" : "good"));
     return tr;
   }));
-  showPage(state.site.some((r) => r.path === "/admin" && r.problem) || (state.fault === "cleanup") ? "admin" : "");
+  const broken = (path) => state.site.some((r) => r.path === path && r.problem);
+  showPage((broken("/admin") && !broken("/")) || state.fault === "cleanup" ? "admin" : "");
 }
 
 function addLog(e) {

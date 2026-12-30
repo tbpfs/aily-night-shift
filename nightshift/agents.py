@@ -38,7 +38,7 @@ class Case:
     proposal: dict | None = None
     checks: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    verdict: Literal["pending", "ready", "no_action", "blocked"] = "pending"
+    verdict: Literal["pending", "ready", "no_action", "handoff", "blocked"] = "pending"
 
     def record(self, tool: str, args: dict, data: Any) -> dict:
         item = {"id": f"E{len(self.evidence) + 1}", "tool": tool, "args": args, "data": data}
@@ -85,21 +85,22 @@ def build_tools(sandbox: Sandbox, case: Case) -> dict[str, Any]:
                 for b in search(query)]
         return case.record("search_runbook", {"query": query}, hits)
 
-    def propose_repair(runbook_id: str, diagnosis: str, evidence_ids: list[str], actions: list[str]) -> dict:
+    def propose_repair(runbook_ids: list[str], diagnosis: str, evidence_ids: list[str], actions: list[str]) -> dict:
         """Send one repair proposal to the safety gate. This does not change the site.
 
         Args:
-            runbook_id: Matching runbook, such as RB-02, or NONE if the site is healthy.
+            runbook_ids: Matching runbooks, one for each separate problem, such as ["RB-02"].
+                Empty if the site is healthy or if no runbook matches.
             diagnosis: Cause in Traditional Chinese, in one or two plain sentences.
             evidence_ids: Evidence that supports the diagnosis, such as E1.
-            actions: Approved action names from the runbook, in order. Empty if none is needed.
+            actions: Approved action names from those runbooks, in order. Empty if the site is healthy or no runbook matches.
         """
         known = {e["id"] for e in case.evidence}
-        if runbook_id != "NONE" and runbook_id not in RUNBOOKS:
-            return {"status": "rejected", "reason": f"Unknown runbook_id. Use NONE or one of {sorted(RUNBOOKS)}."}
+        if not set(runbook_ids) <= set(RUNBOOKS):
+            return {"status": "rejected", "reason": f"Unknown runbook. Use only {sorted(RUNBOOKS)}, or an empty list."}
         if not evidence_ids or not set(evidence_ids) <= known:
             return {"status": "rejected", "reason": f"evidence_ids must come from {sorted(known)}."}
-        case.proposal = {"runbook_id": runbook_id, "diagnosis": diagnosis,
+        case.proposal = {"runbook_ids": list(dict.fromkeys(runbook_ids)), "diagnosis": diagnosis,
                          "evidence_ids": list(dict.fromkeys(evidence_ids)), "actions": list(actions)}
         return {"status": "recorded"}
 
@@ -114,26 +115,26 @@ def review(case: Case) -> None:
         case.verdict = "blocked"
         return
     cited = [e for e in case.evidence if e["id"] in proposal["evidence_ids"]]
-    book = RUNBOOKS.get(proposal["runbook_id"])
+    books = [RUNBOOKS[r] for r in proposal["runbook_ids"]]
     actions = proposal["actions"]
-    allowed = set(book.actions) if book else set()
+    allowed = {a for book in books for a in book.actions}
+    found = {h["runbook_id"] for e in case.evidence if e["tool"] == "search_runbook" for h in e["data"]}
     healthy = not any(row["problem"] for e in case.evidence if e["tool"] == "probe_site" for row in e["data"])
     case.checks = [
         {"label": "引用的證據都存在，且包含實際觀察", "ok": any(e["tool"] in OBSERVATIONS for e in cited)},
         {"label": "每個動作都在核准清單內", "ok": all(a in ACTIONS for a in actions)},
         {"label": "每個動作都符合引用的手冊", "ok": set(actions) <= allowed},
-        {"label": "手冊曾在這次調查中查到", "ok": book is None or any(
-            e["tool"] == "search_runbook" and any(h["runbook_id"] == book.id for h in e["data"]) for e in case.evidence)},
+        {"label": "手冊曾在這次調查中查到", "ok": found.issuperset(proposal["runbook_ids"])},
         {"label": "動作沒有重複", "ok": len(actions) == len(set(actions))},
     ]
     if not actions:
-        case.checks.append({"label": "網站檢查結果正常，確實不用修", "ok": healthy})
-    missing = [ACTIONS[a] for a in (book.actions if book else ()) if a not in actions]
+        case.checks.append({"label": "網站正常，或引用的手冊確實沒有可執行的修法", "ok": healthy or not allowed})
+    missing = [ACTIONS[a] for book in books for a in book.actions if a not in actions]
     case.warnings = [f"手冊建議還要做：{'、'.join(missing)}"] if missing else []
     if not all(c["ok"] for c in case.checks):
         case.verdict = "blocked"
     else:
-        case.verdict = "ready" if actions else "no_action"
+        case.verdict = "ready" if actions else "no_action" if healthy else "handoff"
 
 
 class SafetyGate(BaseAgent):
@@ -144,6 +145,7 @@ class SafetyGate(BaseAgent):
     async def _run_async_impl(self, ctx: InvocationContext) -> AsyncGenerator[Event, None]:
         review(self.case)
         text = {"ready": "安全檢查通過，等待真人核准。", "no_action": "網站正常，不需要修復。",
+                "handoff": "手冊沒有可執行的修法，請真人處理。",
                 "blocked": "安全檢查未通過，請真人接手。"}[self.case.verdict]
         yield Event(invocation_id=ctx.invocation_id, author=self.name, branch=ctx.branch,
                     content=types.Content(role="model", parts=[types.Part(text=text)]))
@@ -169,7 +171,7 @@ def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> Sequentia
                         tools=[tools[t] for t in tool_names], include_contents="none",
                         disallow_transfer_to_parent=True, disallow_transfer_to_peers=True)
 
-    return SequentialAgent(name="night_shift", description="Finds and explains one site problem.", sub_agents=[
+    return SequentialAgent(name="night_shift", description="Finds and explains site problems.", sub_agents=[
         agent("triage", "Checks what is broken.",
               "Call probe_site, then read_log. Then state what is broken, or that the site is healthy.",
               ["probe_site", "read_log"]),
@@ -179,8 +181,10 @@ def build_night_shift(sandbox: Sandbox, case: Case, model: BaseLlm) -> Sequentia
               ["read_config", "list_files", "search_runbook"]),
         agent("repair_planner", "Proposes a repair.",
               "Call propose_repair once. Choose the runbook whose confirmation steps match the evidence, not just the "
-              "first result. Use every approved action it lists, in order. Use NONE with no actions if every page is "
-              "healthy. If the proposal is rejected, correct it and call again.",
+              "first result. If there are several separate problems, include one runbook for each. Use every approved "
+              "action they list, in order. If every page is healthy, or no runbook matches, send empty runbook_ids and "
+              "actions; a person takes over when something is still broken. If the proposal is rejected, correct it and "
+              "call again.",
               ["propose_repair"]),
         SafetyGate(name="safety_gate", description="Checks the proposal with fixed rules.", case=case),
     ])

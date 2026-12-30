@@ -95,7 +95,7 @@ class Desk:
                                    data=part.function_response.response)
                     elif part.text and not part.thought:
                         yield emit("text", agent=event.author, text=part.text)
-            run["status"] = {"ready": "awaiting_approval", "no_action": "no_action"}.get(case.verdict, "blocked")
+            run["status"] = {"ready": "awaiting_approval", "no_action": "no_action", "handoff": "handoff"}.get(case.verdict, "blocked")
         except ModelError as exc:
             run["status"] = "error"
             yield emit("error", text=str(exc))

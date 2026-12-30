@@ -5,14 +5,15 @@ import pytest
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
+from eval.run_eval import CASES, FIX
 from nightshift.desk import DeskError
 from nightshift.models import ModelError, ScriptedLlm
 from nightshift.sandbox import FAULTS
 
 EXPECTED = {
-    "cleanup": ("RB-01", ["scope_cleanup_rule", "restore_auth_config"]),
-    "media": ("RB-02", ["resync_media"]),
-    "cache": ("RB-03", ["set_static_cache"]),
+    "cleanup": (["RB-01"], ["scope_cleanup_rule", "restore_auth_config"]),
+    "media": (["RB-02"], ["resync_media"]),
+    "cache": (["RB-03"], ["set_static_cache"]),
 }
 
 
@@ -24,7 +25,7 @@ def test_healthy_site_has_no_problem(desk):
     assert problems(desk.sandbox.verify_after_next_cleanup()) == []
 
 
-@pytest.mark.parametrize("fault", FAULTS)
+@pytest.mark.parametrize("fault", EXPECTED)
 def test_fault_is_real_and_repair_needs_approval(desk, investigate, fault):
     desk.break_site(fault)
     broken = desk.sandbox.probe()
@@ -32,7 +33,7 @@ def test_fault_is_real_and_repair_needs_approval(desk, investigate, fault):
     events = investigate(desk)
     run = desk.run
     assert run["status"] == "awaiting_approval"
-    assert (run["proposal"]["runbook_id"], run["proposal"]["actions"]) == EXPECTED[fault]
+    assert (run["proposal"]["runbook_ids"], run["proposal"]["actions"]) == EXPECTED[fault]
     assert desk.sandbox.probe() == broken, "investigation must not change the site"
     agents = list(dict.fromkeys(e["agent"] for e in events if "agent" in e))
     assert agents == ["triage", "investigator", "repair_planner", "safety_gate"]
@@ -116,8 +117,9 @@ class Proposer(ScriptedLlm):
     {"actions": ["set_static_cache"]},
     {"actions": []},
     {"actions": ["resync_media", "resync_media"]},
-    {"runbook_id": "NONE", "actions": ["resync_media"]},
-    {"runbook_id": "RB-06", "actions": []},
+    {"runbook_ids": [], "actions": ["resync_media"]},
+    {"runbook_ids": ["RB-99"], "actions": []},
+    {"runbook_ids": ["RB-02", "RB-06"], "actions": []},
     {"evidence_ids": ["E99"]},
     {"evidence_ids": ["E5"]},
 ])
@@ -171,3 +173,51 @@ def test_closing_the_stream_releases_the_desk(desk):
     asyncio.run(leave_early())
     assert not desk.busy and desk.run["status"] == "error"
     json.dumps(desk.state())
+
+
+@pytest.mark.parametrize("books, status", [([], "handoff"), (["RB-06"], "handoff"), (["RB-05"], "blocked")])
+def test_no_available_fix_goes_to_a_person(desk, investigate, books, status):
+    desk.model = Proposer(model="handoff", override={"runbook_ids": books, "actions": []})
+    desk.break_site("unknown_db")
+    investigate(desk)
+    # The search returns RB-06, which has no actions. It never returns RB-05, so citing that is refused.
+    assert desk.run["status"] == status
+    with pytest.raises(DeskError):
+        desk.approve(desk.run["id"])
+
+
+def test_two_runbooks_can_be_repaired_together(desk, investigate):
+    class TwoSearches(Proposer):
+        def _next(self, names, done, evidence):
+            if "search_runbook" in names and "probe_site" not in names and done < 2:
+                query = ("auth config missing after cleanup", "image 404 missing media after release")[done]
+                return [types.Part(function_call=types.FunctionCall(name="search_runbook", args={"query": query}))]
+            return super()._next(names, 9 if "search_runbook" in names and "probe_site" not in names else done, evidence)
+
+    desk.model = TwoSearches(model="two", override={
+        "runbook_ids": ["RB-01", "RB-02"], "actions": ["scope_cleanup_rule", "restore_auth_config", "resync_media"]})
+    desk.break_site("two_admin_media")
+    assert problems(desk.sandbox.probe()) == ["/admin", "/media/hero.svg"]
+    investigate(desk)
+    assert desk.run["status"] == "awaiting_approval" and not desk.run["warnings"]
+    assert desk.approve(desk.run["id"])["status"] == "resolved"
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_answer_key_really_fixes_the_site(desk, case):
+    """Check the evaluation answers against the site itself, without any model."""
+    books, final = CASES[case]
+    if case != "healthy":
+        desk.break_site(case)
+    assert bool(problems(desk.sandbox.probe())) == (final != "no_action")
+    for book in books:
+        for action in FIX[book]:
+            getattr(desk.sandbox, action)()
+    assert bool(problems(desk.sandbox.verify_after_next_cleanup())) == (final == "handoff")
+
+
+def test_log_is_in_time_order(desk):
+    for fault in FAULTS:
+        desk.break_site(fault)
+        times = [(line < "12", line[:5]) for line in desk.sandbox.read_log()]
+        assert times == sorted(times)
